@@ -1,0 +1,159 @@
+cmake_minimum_required(VERSION 3.18)
+
+project(comp429_gpt2 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+  message(FATAL_ERROR
+    "In-source builds are not supported.\n"
+    "Configure with: cmake -S . -B build")
+endif()
+
+option(GPT2_ENABLE_CUDA
+  "Build CUDA kernels and link cuBLAS. OFF compiles host-only configuration code."
+  ON)
+option(GPT2_ENABLE_NCCL
+  "Link NCCL for tensor-parallel communication. Leave OFF until Phase 6."
+  OFF)
+set(GPT2_CUDA_ARCHITECTURES "" CACHE STRING
+  "CUDA architectures used when CMAKE_CUDA_ARCHITECTURES is not set (example: 75 or 80;90)")
+
+if(GPT2_ENABLE_NCCL AND NOT GPT2_ENABLE_CUDA)
+  message(FATAL_ERROR
+    "NCCL requires CUDA. Do not set GPT2_ENABLE_NCCL=ON with GPT2_ENABLE_CUDA=OFF.")
+endif()
+
+if(GPT2_ENABLE_CUDA)
+  # find_program, not check_language: the language probe compiles CUDA and can
+  # fail before we have a chance to require CMAKE_CUDA_ARCHITECTURES.
+  find_program(GPT2_NVCC_EXECUTABLE nvcc)
+  if(NOT GPT2_NVCC_EXECUTABLE)
+    message(FATAL_ERROR
+      "CUDA compiler not found (nvcc is not on PATH).\n"
+      "On VALAR, load the CUDA module used by this cluster and configure again.\n"
+      "This project does not install the CUDA toolkit.\n"
+      "On a machine without CUDA, host-only configuration code can still be built:\n"
+      "  cmake -S . -B build -DGPT2_ENABLE_CUDA=OFF\n"
+      "If nvcc was missing on the first configure, delete the build directory before trying again.")
+  endif()
+  if(NOT CMAKE_CUDA_COMPILER)
+    set(CMAKE_CUDA_COMPILER "${GPT2_NVCC_EXECUTABLE}" CACHE FILEPATH "CUDA compiler")
+  endif()
+
+  if(NOT CMAKE_CUDA_ARCHITECTURES AND GPT2_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES "${GPT2_CUDA_ARCHITECTURES}" CACHE STRING
+      "Target CUDA virtual architectures" FORCE)
+  endif()
+  if(NOT CMAKE_CUDA_ARCHITECTURES)
+    message(FATAL_ERROR
+      "CMAKE_CUDA_ARCHITECTURES is not set.\n"
+      "Pass the GPU architecture explicitly, for example:\n"
+      "  cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES=75\n"
+      "75 means compute capability 7.5. Confirm the GPU on VALAR with nvidia-smi\n"
+      "before choosing a value. Do not use 'native': login nodes often have no GPU,\n"
+      "so the compiler cannot detect the architecture of the compute node.\n"
+      "This project does not pick an architecture for you.")
+  endif()
+
+  if(POLICY CMP0104)
+    cmake_policy(SET CMP0104 NEW)
+  endif()
+  enable_language(CUDA)
+  set(CMAKE_CUDA_STANDARD 17)
+  set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+  set(CMAKE_CUDA_EXTENSIONS OFF)
+
+  find_package(CUDAToolkit QUIET)
+  if(NOT CUDAToolkit_FOUND)
+    message(FATAL_ERROR
+      "The CUDA toolkit was found but CMake's CUDAToolkit package was not.\n"
+      "Check that nvcc, the CUDA runtime, and cuBLAS belong to the same toolkit.\n"
+      "This project does not install CUDA or cuBLAS.")
+  endif()
+else()
+  message(STATUS
+    "CUDA support disabled (GPT2_ENABLE_CUDA=OFF). Building host-only targets.")
+endif()
+
+if(NOT MSVC)
+  add_compile_options(
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wpedantic>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wall>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wextra>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wpedantic>
+  )
+endif()
+
+# The smoke kernel lives on the gpt2_smoke executable, not in this library.
+# A kernel inside a static library needs an extra device link that we do not need yet.
+set(GPT2_SOURCES
+  src/config.cpp
+  src/tensor.cpp
+  src/parallel_context.cpp
+  src/kv_cache.cpp
+  src/weight_loader.cpp
+  src/attention.cpp
+  src/feed_forward.cpp
+  src/transformer_block.cpp
+  src/model.cpp
+  src/inference_engine.cpp
+  src/device_info.cpp
+)
+
+add_library(gpt2 STATIC ${GPT2_SOURCES})
+target_include_directories(gpt2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(gpt2 PUBLIC cxx_std_17)
+
+if(GPT2_ENABLE_CUDA)
+  target_link_libraries(gpt2 PUBLIC CUDA::cudart CUDA::cublas)
+  target_compile_definitions(gpt2 PUBLIC GPT2_HAS_CUDA=1)
+endif()
+
+if(GPT2_ENABLE_NCCL)
+  find_path(NCCL_INCLUDE_DIR NAMES nccl.h
+    HINTS
+      $ENV{NCCL_ROOT}
+      ${CUDAToolkit_ROOT}
+      ${CUDAToolkit_INCLUDE_DIRS}
+    PATH_SUFFIXES include)
+  find_library(NCCL_LIBRARY NAMES nccl
+    HINTS
+      $ENV{NCCL_ROOT}
+      ${CUDAToolkit_LIBRARY_DIR}
+    PATH_SUFFIXES lib lib64)
+  if(NOT NCCL_INCLUDE_DIR OR NOT NCCL_LIBRARY)
+    message(FATAL_ERROR
+      "GPT2_ENABLE_NCCL=ON but NCCL was not found.\n"
+      "Load the cluster module that provides NCCL, or set NCCL_ROOT to its prefix.\n"
+      "This project does not install NCCL.\n"
+      "Single-GPU work does not need NCCL: leave GPT2_ENABLE_NCCL=OFF.")
+  endif()
+  target_include_directories(gpt2 PUBLIC ${NCCL_INCLUDE_DIR})
+  target_link_libraries(gpt2 PUBLIC ${NCCL_LIBRARY})
+  target_compile_definitions(gpt2 PUBLIC GPT2_HAS_NCCL=1)
+  message(STATUS "NCCL include: ${NCCL_INCLUDE_DIR}")
+  message(STATUS "NCCL library: ${NCCL_LIBRARY}")
+endif()
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+add_executable(gpt2_info src/main.cpp)
+target_link_libraries(gpt2_info PRIVATE gpt2)
+
+enable_testing()
+add_subdirectory(tests)
+add_subdirectory(benchmarks)
+
+message(STATUS "comp429_gpt2")
+message(STATUS "  CUDA: ${GPT2_ENABLE_CUDA}")
+message(STATUS "  NCCL: ${GPT2_ENABLE_NCCL}")
+if(GPT2_ENABLE_CUDA)
+  message(STATUS "  CUDA compiler: ${CMAKE_CUDA_COMPILER}")
+  message(STATUS "  CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
+endif()

@@ -1,0 +1,61 @@
+# Build trees
+build/
+build-*/
+cmake-build-*/
+out/
+
+# CMake outputs (in-source builds are rejected, but ignore leftovers)
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+CMakeUserPresets.json
+
+# Compiled objects and libraries
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+*.out
+*.cubin
+*.fatbin
+*.ptx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Model weights and checkpoints (exported in Phase 1, never committed)
+weights/*
+!weights/.gitkeep
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.npy
+*.npz
+
+# Benchmark logs and Nsight traces
+results/*
+!results/.gitkeep
+*.nsys-rep
+*.ncu-rep
+*.qdrep
+*.nvvp
+
+# Temporary files
+*.swp
+*.swo
+*~
+*.tmp
+*.log
+
+# macOS
+.DS_Store

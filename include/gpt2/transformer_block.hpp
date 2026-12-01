@@ -1,0 +1,37 @@
+#pragma once
+
+#include "gpt2/attention.hpp"
+#include "gpt2/feed_forward.hpp"
+
+namespace gpt2 {
+
+class ParallelContext;
+class Tensor;
+class KVCache;
+
+// Pre-norm GPT-2 block:
+//   x = x + Attention(LayerNorm(x))
+//   x = x + FeedForward(LayerNorm(x))
+// LayerNorm kernels are Phase 2. The block forward is Phase 3.
+class TransformerBlock {
+ public:
+  TransformerBlock(const ModelConfig& config, int layer_index);
+
+  const ModelConfig& config() const { return config_; }
+  int layer_index() const { return layer_index_; }
+  const Attention& attention() const { return attention_; }
+  const FeedForward& feed_forward() const { return feed_forward_; }
+
+  // x and y are [batch, seq, hidden]. y is the block output, residual included,
+  // once Phase 3 is implemented.
+  void forward(const ParallelContext& parallel, const Tensor& x, KVCache* cache,
+               Tensor& y) const;
+
+ private:
+  ModelConfig config_;
+  int layer_index_ = 0;
+  Attention attention_;
+  FeedForward feed_forward_;
+};
+
+}  // namespace gpt2
