@@ -51,18 +51,32 @@ def load_checkpoint(model_id, revision, cache_dir):
         "cache_dir": cache_dir,
         "trust_remote_code": False,
     }
-    model_args = dict(common)
-    model_args["use_safetensors"] = True
-    model_args["low_cpu_mem_usage"] = True
-    try:
-        model = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float32, **model_args)
-    except TypeError:
-        model = AutoModelForCausalLM.from_pretrained(
-            model_id, torch_dtype=torch.float32, **model_args
+
+    def from_pretrained(local_only):
+        model_args = dict(common)
+        model_args["use_safetensors"] = True
+        model_args["low_cpu_mem_usage"] = True
+        model_args["local_files_only"] = local_only
+        try:
+            model = AutoModelForCausalLM.from_pretrained(
+                model_id, dtype=torch.float32, **model_args
+            )
+        except TypeError:
+            model = AutoModelForCausalLM.from_pretrained(
+                model_id, torch_dtype=torch.float32, **model_args
+            )
+        tokenizer = AutoTokenizer.from_pretrained(
+            model_id, use_fast=True, local_files_only=local_only, **common
         )
+        return model, tokenizer
+
+    try:
+        model, tokenizer = from_pretrained(True)
+        print("loaded checkpoint from the local Hugging Face cache", file=sys.stderr)
+    except (OSError, ValueError):
+        model, tokenizer = from_pretrained(False)
     model.to("cpu")
     model.eval()
-    tokenizer = AutoTokenizer.from_pretrained(model_id, use_fast=True, **common)
     return torch, model, tokenizer
 
 
@@ -112,6 +126,33 @@ def as_fp32(torch, tensor):
     return tensor.detach().to(device="cpu", dtype=torch.float32).contiguous()
 
 
+def validate_tied_lm_head(torch, input_weight, output_weight):
+    """Accept one shared LM head, or two allocations with identical values.
+
+    Current Transformers keeps GPT-2's output embedding tied to wte, then
+    named_parameters() yields that Parameter only once. A pointer check against
+    the missing name is the wrong test. Different values are still an error:
+    the file stores the matrix once and must not drop a distinct head.
+    """
+    if output_weight is None:
+        raise SystemExit("the model has no output embedding weight")
+    input_shape = tuple(input_weight.shape)
+    output_shape = tuple(output_weight.shape)
+    if len(input_shape) != 2 or len(output_shape) != 2 or input_shape != output_shape:
+        raise SystemExit(
+            "tied embedding shape mismatch: "
+            f"input {input_shape}, output {output_shape}"
+        )
+    if input_weight.data_ptr() == output_weight.data_ptr():
+        return
+    if torch.equal(input_weight.detach(), output_weight.detach()):
+        return
+    raise SystemExit(
+        "lm_head.weight values differ from the token embedding; "
+        "refusing to store only one of them"
+    )
+
+
 def spot_check_transpose(torch, original, converted, label):
     in_features, out_features = original.shape
     pairs = [(0, min(1, out_features - 1))]
@@ -148,9 +189,11 @@ def spot_check_qkv(original, bias, parts, label):
 def convert_checkpoint(torch, model):
     reject_incompatible_config(model.config)
     named = dict(model.named_parameters())
-    wte = named["transformer.wte.weight"]
-    if "lm_head.weight" not in named or named["lm_head.weight"].data_ptr() != wte.data_ptr():
-        raise SystemExit("lm_head.weight is not an alias of transformer.wte.weight")
+    input_embedding = model.get_input_embeddings()
+    output_embedding = model.get_output_embeddings()
+    if input_embedding is None or output_embedding is None:
+        raise SystemExit("the model is missing an input or output embedding")
+    validate_tied_lm_head(torch, input_embedding.weight, output_embedding.weight)
 
     consumed = set()
 
@@ -224,6 +267,11 @@ def convert_checkpoint(torch, model):
         add(weight_format.block_weight_name(layer, "proj.bias"),
             vector(f"{prefix}.mlp.c_proj.bias"))
 
+    # The LM head is wte. Consume every parameter that is that allocation, and
+    # the conventional name when Transformers keeps a second equal tensor.
+    for name, value in named.items():
+        if value.data_ptr() == output_embedding.weight.data_ptr():
+            consumed.add(name)
     consumed.add("lm_head.weight")
     missing = sorted(set(named) - consumed)
     if missing:
@@ -249,6 +297,16 @@ def write_environment(output, torch):
         versions.append(f"huggingface_hub={huggingface_hub.__version__}")
     except ImportError:
         versions.append("huggingface_hub=not-imported")
+    try:
+        import tokenizers
+        versions.append(f"tokenizers={tokenizers.__version__}")
+    except ImportError:
+        versions.append("tokenizers=not-imported")
+    try:
+        import numpy
+        versions.append(f"numpy={numpy.__version__}")
+    except ImportError:
+        versions.append("numpy=not-imported")
     (Path(output) / "environment.txt").write_text("\n".join(versions) + "\n", encoding="utf-8")
 
 

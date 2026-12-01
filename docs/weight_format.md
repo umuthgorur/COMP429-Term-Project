@@ -70,7 +70,7 @@ The loader also checks the manifest configuration against the `ModelConfig` of t
 
 The token embedding `wte` has shape `[vocab, hidden]`. The language-model head uses that same matrix as `[out_features, in_features] = [vocab, hidden]`. The file does not contain `lm_head.weight`. After a successful load, `GPT2Model::lm_head_weight()` is the same allocation as `token_embedding()`.
 
-Hugging Face stores `lm_head.weight` as an alias of `transformer.wte.weight`. The exporter checks that the two tensors share storage and writes `wte` once.
+Hugging Face ties `lm_head.weight` to `transformer.wte.weight`. With current Transformers, `named_parameters()` lists that shared Parameter only under `transformer.wte.weight`. The exporter reads both embeddings through `get_input_embeddings()` and `get_output_embeddings()`. It stores `wte` once when the two tensors share storage or contain exactly the same FP32 values. Different values are an error.
 
 ## Tensor names
 

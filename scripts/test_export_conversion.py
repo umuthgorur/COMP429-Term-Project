@@ -8,7 +8,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import export_weights
 import weight_format
+
+
+def _torch():
+    try:
+        import torch
+    except ImportError:
+        raise unittest.SkipTest("torch is not installed")
+    return torch
 
 
 class ConversionTests(unittest.TestCase):
@@ -105,6 +114,39 @@ class ConversionTests(unittest.TestCase):
                 (root / "bytes" / "samples.txt").read_text(encoding="utf-8"),
                 (root / "lists" / "samples.txt").read_text(encoding="utf-8"),
             )
+
+    def test_tied_embeddings_accept_shared_storage(self):
+        torch = _torch()
+        weight = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+        export_weights.validate_tied_lm_head(torch, weight, weight)
+        self.assertEqual(weight.data_ptr(), weight.data_ptr())
+
+    def test_tied_embeddings_accept_identical_separate_storage(self):
+        torch = _torch()
+        original = torch.tensor([[1.0, 2.0], [3.0, 5.0]])
+        copy = original.clone()
+        self.assertFalse(original.data_ptr() == copy.data_ptr())
+        self.assertTrue(torch.equal(original, copy))
+        export_weights.validate_tied_lm_head(torch, original, copy)
+        self.assertTrue(torch.equal(original, torch.tensor([[1.0, 2.0], [3.0, 5.0]])))
+
+    def test_tied_embeddings_reject_different_values(self):
+        torch = _torch()
+        original = torch.tensor([[1.0, 2.0], [3.0, 4.0]])
+        other = original.clone()
+        other[0, 1] = 9.0
+        with self.assertRaises(SystemExit) as caught:
+            export_weights.validate_tied_lm_head(torch, original, other)
+        self.assertIn("values differ", str(caught.exception))
+        self.assertEqual(float(original[0, 1]), 2.0)
+
+    def test_tied_embeddings_reject_bad_shapes(self):
+        torch = _torch()
+        with self.assertRaises(SystemExit) as caught:
+            export_weights.validate_tied_lm_head(torch, torch.zeros(4, 3), torch.zeros(3, 4))
+        self.assertIn("shape mismatch", str(caught.exception))
+        with self.assertRaises(SystemExit):
+            export_weights.validate_tied_lm_head(torch, torch.zeros(4), torch.zeros(4))
 
 
 if __name__ == "__main__":
