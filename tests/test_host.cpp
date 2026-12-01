@@ -252,14 +252,14 @@ void test_reserved_phases() {
   }
   CHECK(loader_rejected);
 
-  gpt2::WeightLoader loader("weights");
-  bool phase1 = false;
+  gpt2::WeightLoader loader("weights/missing-phase1-fixture");
+  bool missing_weights = false;
   try {
     loader.load(model, parallel);
-  } catch (const gpt2::NotImplemented& ex) {
-    phase1 = ex.phase() == 1;
+  } catch (const std::runtime_error&) {
+    missing_weights = true;
   }
-  CHECK(phase1);
+  CHECK(missing_weights);
 
   gpt2::Tensor input_ids(gpt2::Shape{1, 1}, gpt2::DType::INT32, gpt2::Device::CPU);
   gpt2::Tensor logits;

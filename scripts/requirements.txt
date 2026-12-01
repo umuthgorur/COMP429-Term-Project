@@ -1,0 +1,13 @@
+# Install into a virtual environment. Do not install these into the system Python.
+#
+# The ranges below are compatible with each other as of the Phase 1 authoring
+# date. This Mac did not download GPT-2 or import these packages, so pinned
+# versions are not claimed here. scripts/export_weights.py writes the versions
+# it actually imported to environment.txt inside the output directory.
+
+torch>=2.2,<2.8
+transformers>=4.41,<4.52
+safetensors>=0.4.3,<0.6
+huggingface_hub>=0.23,<1
+tokenizers>=0.19,<0.22
+numpy>=1.24,<3

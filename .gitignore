@@ -31,6 +31,9 @@ __pycache__/
 .venv/
 venv/
 *.egg-info/
+.cache/
+hf_cache/
+huggingface/
 
 # Model weights and checkpoints (exported in Phase 1, never committed)
 weights/*

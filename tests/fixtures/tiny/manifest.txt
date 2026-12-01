@@ -1,0 +1,58 @@
+format gpt2-weights
+format_version 1
+endian little
+dtype fp32
+source_model synthetic
+source_revision none
+parameter_count 392
+vocab_size 6
+max_seq_len 4
+hidden_size 4
+num_layers 2
+num_heads 2
+head_dim 2
+intermediate_size 8
+layer_norm_eps_bits 3727c5ac
+gelu tanh_approx
+use_bias 1
+tie_word_embeddings 1
+data_file weights.bin
+data_nbytes 1568
+tensor_count 36
+tensor wte fp32 0 96 2 6 4 3e64d3eb
+tensor wpe fp32 96 64 2 4 4 7899f32b
+tensor ln_f.weight fp32 160 16 1 4 e5ae2e98
+tensor ln_f.bias fp32 176 16 1 4 e5ae2e98
+tensor block.00.ln_1.weight fp32 192 16 1 4 e5ae2e98
+tensor block.00.ln_1.bias fp32 208 16 1 4 e5ae2e98
+tensor block.00.q.weight fp32 224 64 2 4 4 7899f32b
+tensor block.00.q.bias fp32 288 16 1 4 e5ae2e98
+tensor block.00.k.weight fp32 304 64 2 4 4 7899f32b
+tensor block.00.k.bias fp32 368 16 1 4 e5ae2e98
+tensor block.00.v.weight fp32 384 64 2 4 4 7899f32b
+tensor block.00.v.bias fp32 448 16 1 4 e5ae2e98
+tensor block.00.attn_proj.weight fp32 464 64 2 4 4 7899f32b
+tensor block.00.attn_proj.bias fp32 528 16 1 4 e5ae2e98
+tensor block.00.ln_2.weight fp32 544 16 1 4 e5ae2e98
+tensor block.00.ln_2.bias fp32 560 16 1 4 e5ae2e98
+tensor block.00.fc.weight fp32 576 128 2 8 4 27a6a53e
+tensor block.00.fc.bias fp32 704 32 1 8 644b35ab
+tensor block.00.proj.weight fp32 736 128 2 4 8 27a6a53e
+tensor block.00.proj.bias fp32 864 16 1 4 e5ae2e98
+tensor block.01.ln_1.weight fp32 880 16 1 4 e5ae2e98
+tensor block.01.ln_1.bias fp32 896 16 1 4 e5ae2e98
+tensor block.01.q.weight fp32 912 64 2 4 4 7899f32b
+tensor block.01.q.bias fp32 976 16 1 4 e5ae2e98
+tensor block.01.k.weight fp32 992 64 2 4 4 7899f32b
+tensor block.01.k.bias fp32 1056 16 1 4 e5ae2e98
+tensor block.01.v.weight fp32 1072 64 2 4 4 7899f32b
+tensor block.01.v.bias fp32 1136 16 1 4 e5ae2e98
+tensor block.01.attn_proj.weight fp32 1152 64 2 4 4 7899f32b
+tensor block.01.attn_proj.bias fp32 1216 16 1 4 e5ae2e98
+tensor block.01.ln_2.weight fp32 1232 16 1 4 e5ae2e98
+tensor block.01.ln_2.bias fp32 1248 16 1 4 e5ae2e98
+tensor block.01.fc.weight fp32 1264 128 2 8 4 27a6a53e
+tensor block.01.fc.bias fp32 1392 32 1 8 644b35ab
+tensor block.01.proj.weight fp32 1424 128 2 4 8 27a6a53e
+tensor block.01.proj.bias fp32 1552 16 1 4 e5ae2e98
+end

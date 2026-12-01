@@ -39,21 +39,21 @@ Correctness comes before tuning. The first numerical path is FP32. The first tok
 include/gpt2/     public headers
 src/              host and runtime library sources
 kernels/          CUDA kernels (smoke test only, for now)
-tests/            host checks and the CUDA smoke test
+tests/            host checks, weight tests, and the CUDA smoke test
 benchmarks/       reserved for Phase 7
-scripts/          reserved for the weight-export script
-slurm/            job template
+scripts/          weight export and conversion checks
+slurm/            VALAR job scripts
 weights/          exported weights, not committed
 results/          logs and Nsight traces, not committed
-docs/             architecture notes
+docs/             architecture notes and the weight format
 ```
 
 ## Roadmap
 
 | Phase | Status |
 | --- | --- |
-| 0. Project skeleton, config, interfaces, build, smoke test | Implemented. The GPU smoke test still has to be run on VALAR. |
-| 1. Weight export and loading | Not started |
+| 0. Project skeleton, config, interfaces, build, smoke test | Implemented and validated on VALAR. |
+| 1. Weight export and loading | Implemented. CPU loader tests passed locally. The real GPT-2 download, export, and CUDA load have not been run yet. |
 | 2. Custom kernels and unit tests | Not started |
 | 3. Single-GPU forward | Not started |
 | 4. Prefill, decode, KV cache | Not started |
@@ -66,13 +66,105 @@ Component boundaries, the memory layout, and the tensor-parallel plan are in [do
 
 ## What runs today
 
-`gpt2_info` prints the GPT-2 Small configuration, checks tensor-parallel sizes 1, 2, and 4, and on a CUDA build lists visible GPUs and opens a cuBLAS handle. It does not load weights or generate tokens.
+The model cannot run a forward pass, attend, sample, or decode. Those entry points still throw `gpt2::NotImplemented`.
+
+`gpt2_info` prints the GPT-2 Small configuration, checks tensor-parallel sizes 1, 2, and 4, and on a CUDA build lists visible GPUs and opens a cuBLAS handle.
 
 `gpt2_test_host` checks configuration, the parameter count (124,439,808 with tied embeddings), CPU tensor ownership, KV-cache indexing, and that unfinished entry points throw.
 
+`gpt2_test_weights` loads a tiny synthetic checkpoint from `tests/fixtures/tiny`. It checks shapes, the parameter count, checksums, sample values, and rejection of a bad file. It does not need the real GPT-2 weights.
+
+`gpt2_check_weights` loads an exported GPT-2 Small directory, prints the configuration and checksums, and compares `samples.txt` with the loaded floats. `--device cuda` also copies every tensor back from the GPU and checks the checksum again. A load that skips samples is not a numerical check.
+
 `gpt2_smoke` is built only with CUDA. It allocates device memory, launches a kernel, copies the result back, and checks it. That is an environment test, not a model test.
 
-Unfinished work throws `gpt2::NotImplemented` with a phase number. Those functions do not return dummy logits.
+## Phase 0 on VALAR
+
+This was run on the cluster and passed before Phase 1:
+
+- Rocky Linux 8.9, NVIDIA Tesla T4, compute capability 7.5, architecture 75
+- CUDA toolkit 12.9.1, NVCC 12.9.86, driver 580.105.08
+- GCC/G++ 8.5.0, CMake 3.29.2
+- NCCL 2.28.9-cuda12.9 and Nsight Systems 2025.1.3 are installed. NCCL was not compiled or used. The passing build had `GPT2_ENABLE_NCCL=OFF`.
+- Slurm partition `t4_ai`, account `comx29`, QoS `comx29`
+- Modules: `cuda/12.9.1`, `cmake/3.29.2`. `nccl/2.28.9-cuda12.9` is available and was not required.
+- `gpt2_info` succeeded, `gpt2_test_host` passed, `gpt2_smoke` passed, and CTest passed 2 of 2 tests.
+
+The exact `--gres` string from that job was not written down in the repository. Confirm it with `sinfo` before requesting more than one GPU. A 2-GPU or 4-GPU job has not been tested.
+
+## Phase 1 weights
+
+The unique FP32 parameter count is 124,439,808. The raw file is 497,759,232 bytes (497.76 MB, 474.7 MiB). Token embeddings are stored once and reused as the LM head. The format is described in [docs/weight_format.md](docs/weight_format.md).
+
+Do not commit the download, the Hugging Face cache, the export directory, or a virtual environment. `weights/` stays gitignored.
+
+### Python environment
+
+Use a virtual environment. Do not install these packages into the system Python. The version ranges in `scripts/requirements.txt` were not executed on the macOS machine, so this README does not claim a tested pin. The exporter writes the versions it imported to `environment.txt` in the output directory.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r scripts/requirements.txt
+python scripts/test_export_conversion.py
+```
+
+`test_export_conversion.py` does not download a model and does not import PyTorch. It checks the transpose, the QKV split, the shapes, and the parameter count on small matrices.
+
+### Export
+
+This downloads openai-community/gpt2 (about 500 MB of weights, plus the tokenizer) into the Hugging Face cache and writes another ~498 MB under `weights/gpt2`. Run it only when you want that download.
+
+```bash
+python scripts/export_weights.py --model openai-community/gpt2 --output weights/gpt2
+```
+
+Optional flags: `--revision <sha-or-tag>` and `--cache-dir hf_cache`. The script loads the model on CPU, in eval mode, with safetensors and remote code disabled. It rejects a checkpoint that is not GPT-2 Small.
+
+### CPU validation
+
+After a host build (see below):
+
+```bash
+./build-host/gpt2_test_host
+./build-host/gpt2_test_weights
+./build-host/gpt2_check_weights --weights weights/gpt2 --device cpu
+```
+
+`gpt2_check_weights` exits 0 only when every expected tensor is present, the unique count is 124,439,808, and the loaded FP32 bits match `samples.txt`. `--skip-samples` checks the file against itself and is not enough to claim the export is correct.
+
+### Copy the export to VALAR
+
+From the laptop, after the export exists:
+
+```bash
+rsync -a --info=progress2 weights/gpt2/ valar:~/comp429-term-project/weights/gpt2/
+```
+
+Replace `valar:` with the host you actually use. Do not put this directory in git. The tokenizer files travel with the weights so a later phase can use them. The C++ loader only reads `manifest.txt`, `weights.bin`, and `samples.txt`.
+
+### CUDA validation on VALAR
+
+```bash
+module load cuda/12.9.1
+module load cmake/3.29.2
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES=75 \
+  -DGPT2_ENABLE_CUDA=ON \
+  -DGPT2_ENABLE_NCCL=OFF
+cmake --build build -j
+./build/gpt2_test_host
+./build/gpt2_test_weights
+ctest --test-dir build --output-on-failure
+./build/gpt2_check_weights --weights weights/gpt2 --device cpu
+./build/gpt2_check_weights --weights weights/gpt2 --device cuda
+GPT2_WEIGHTS_DIR=weights/gpt2 GPT2_WEIGHTS_DEVICE=cpu ./build/gpt2_test_weights_full
+GPT2_WEIGHTS_DIR=weights/gpt2 GPT2_WEIGHTS_DEVICE=cuda ./build/gpt2_test_weights_full
+```
+
+`ctest` on a CUDA build runs `host`, `weights`, `smoke`, and `weights_cuda`. `weights_full` is disabled because the real checkpoint is not in the repository. A login node with no GPU should use `ctest --test-dir build -LE gpu`. `slurm/check_weights.sbatch` runs the same checks on one T4. Set `WEIGHTS_DIR` before `sbatch`.
+
+`--device cuda` allocates each tensor on the GPU, copies host to device, and copies it back to recompute the checksum. That is separate from the CPU check. Neither check runs a transformer layer.
 
 ## Build on a CUDA machine
 
@@ -97,7 +189,7 @@ ctest --test-dir build --output-on-failure
 
 An exit code of 0 from a binary built with `-DGPT2_ENABLE_CUDA=OFF` means the host program ran. It does not mean a GPU ran.
 
-NCCL stays off until Phase 6:
+NCCL stays off until Phase 6. It is not required for Phase 1:
 
 ```bash
 cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES=75 -DGPT2_ENABLE_NCCL=ON
@@ -105,31 +197,30 @@ cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES=75 -DGPT2_ENABLE_NCCL=ON
 
 If `nvcc`, cuBLAS, or NCCL is missing, CMake stops with an error. The build does not install them. A configure that ran before `nvcc` was on `PATH` remembers that miss; delete the build directory and configure again after loading the CUDA module. A wrong `CMAKE_CUDA_ARCHITECTURES` often shows up later as `invalid device function` in `gpt2_smoke`.
 
-`slurm/smoke.sbatch` is a template. Fill in the partition, account, GPU request, and module name after checking VALAR. Do not assume a Tesla T4, CUDA 12.6.3, or a four-GPU allocation.
+`slurm/smoke.sbatch` uses the partition, account, QoS, and modules from the Phase 0 run, with architecture 75. The `--gres` line is still commented because that string was not recorded.
 
 ## Build on macOS without CUDA
 
 Local machines are for editing and for the host tests. GPU compilation happens on VALAR.
 
+CMake was not on the Mac when Phase 0 was written. The host sources were compiled with `clang++ -std=c++17`. If CMake is installed:
+
 ```bash
 cmake -S . -B build-host -DGPT2_ENABLE_CUDA=OFF
 cmake --build build-host -j
 ./build-host/gpt2_test_host
+./build-host/gpt2_test_weights
 ./build-host/gpt2_info
 ```
 
-`gpt2_smoke` is not built in this mode. Configuring with the default `GPT2_ENABLE_CUDA=ON` fails until `nvcc` is on `PATH`.
+`gpt2_smoke` and `gpt2_test_weights_cuda` are not built in this mode. Configuring with the default `GPT2_ENABLE_CUDA=ON` fails until `nvcc` is on `PATH`. GCC older than 9, including the VALAR GCC 8.5, needs `libstdc++fs` for `std::filesystem`. CMake adds that link. Apple Clang does not.
 
 ## Environment checks still open
 
-These have to be confirmed on VALAR before Phase 6 and before any performance claim:
+Phase 0 answered the single-GPU toolchain questions above. These are still open before Phase 6 and before any performance claim:
 
-- CUDA toolkit version and the module name to load.
-- GPU model, compute capability, and whether a job can request 1, 2, and 4 GPUs.
-- The Slurm partition, account, and `gres` syntax.
+- The exact `--gres` syntax, and whether a job can request 2 and 4 GPUs.
 - Whether login nodes can see GPUs.
-- Whether NCCL is installed, and whether that build expects MPI. The current plan is one process and one thread per GPU, without MPI.
+- Whether the installed NCCL builds and communicates, and whether that build expects MPI. The current plan is one process and one thread per GPU, without MPI. NCCL has not been compiled into this project.
 
-## Weights
-
-Do not commit checkpoints or raw weight dumps. `weights/` is gitignored except for `.gitkeep`. Nothing is downloaded in Phase 0.
+Phase 1 still needs a real export and a VALAR CUDA load before the pretrained values are treated as checked. See the commands above. Do not treat a passing tiny-fixture test as a GPT-2 numerical result.

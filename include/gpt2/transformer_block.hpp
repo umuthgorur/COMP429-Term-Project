@@ -2,6 +2,7 @@
 
 #include "gpt2/attention.hpp"
 #include "gpt2/feed_forward.hpp"
+#include "gpt2/weights.hpp"
 
 namespace gpt2 {
 
@@ -21,6 +22,11 @@ class TransformerBlock {
   int layer_index() const { return layer_index_; }
   const Attention& attention() const { return attention_; }
   const FeedForward& feed_forward() const { return feed_forward_; }
+  bool has_weights() const { return has_weights_; }
+  const TransformerBlockWeights& weights() const;
+
+  // Replaces this block's parameters. The previous tensors are freed.
+  void set_weights(TransformerBlockWeights weights);
 
   // x and y are [batch, seq, hidden]. y is the block output, residual included,
   // once Phase 3 is implemented.
@@ -32,6 +38,8 @@ class TransformerBlock {
   int layer_index_ = 0;
   Attention attention_;
   FeedForward feed_forward_;
+  TransformerBlockWeights weights_;
+  bool has_weights_ = false;
 };
 
 }  // namespace gpt2

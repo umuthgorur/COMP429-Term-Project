@@ -97,6 +97,7 @@ set(GPT2_SOURCES
   src/tensor.cpp
   src/parallel_context.cpp
   src/kv_cache.cpp
+  src/weights.cpp
   src/weight_loader.cpp
   src/attention.cpp
   src/feed_forward.cpp
@@ -109,6 +110,10 @@ set(GPT2_SOURCES
 add_library(gpt2 STATIC ${GPT2_SOURCES})
 target_include_directories(gpt2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(gpt2 PUBLIC cxx_std_17)
+# GCC 8, including VALAR's 8.5.0, keeps std::filesystem in a separate library.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9.0)
+  target_link_libraries(gpt2 PUBLIC stdc++fs)
+endif()
 
 if(GPT2_ENABLE_CUDA)
   target_link_libraries(gpt2 PUBLIC CUDA::cudart CUDA::cublas)
@@ -145,6 +150,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_executable(gpt2_info src/main.cpp)
 target_link_libraries(gpt2_info PRIVATE gpt2)
+
+add_executable(gpt2_check_weights src/check_weights.cpp)
+target_link_libraries(gpt2_check_weights PRIVATE gpt2)
 
 enable_testing()
 add_subdirectory(tests)

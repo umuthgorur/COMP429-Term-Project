@@ -28,6 +28,7 @@ class Shape {
  public:
   Shape() = default;
   Shape(std::initializer_list<std::int64_t> dimensions);
+  explicit Shape(std::vector<std::int64_t> dimensions);
 
   int rank() const { return static_cast<int>(dimensions_.size()); }
   std::int64_t operator[](int index) const;

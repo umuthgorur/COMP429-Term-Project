@@ -1,6 +1,6 @@
 # Architecture
 
-Phase 0 records the component boundaries and the tensor rules the three of us will share. It does not run GPT-2. Sections below say whether a behavior exists now or is planned.
+This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. It does not run GPT-2. Sections below say whether a behavior exists now or is planned.
 
 ## Implemented in Phase 0
 
@@ -8,15 +8,33 @@ Phase 0 records the component boundaries and the tensor rules the three of us wi
 - `Tensor` owns one contiguous CPU or CUDA buffer. Copies are disabled. The destructor frees the buffer.
 - `ParallelContext` stores the tensor-parallel size, rank, and CUDA device id. A one-GPU all-reduce is a no-op. A multi-GPU all-reduce throws `NotImplemented`.
 - `KVCache` describes the per-rank cache shape and can allocate it on a CUDA build. It does not fill the cache.
-- `WeightLoader`, `Attention`, `FeedForward`, `TransformerBlock`, `GPT2Model`, and `InferenceEngine` construct real objects. Their compute entry points throw `NotImplemented` with a phase number. `InferenceEngine::generate` checks the request before throwing.
+- `Attention`, `FeedForward`, `TransformerBlock`, `GPT2Model`, and `InferenceEngine` construct real objects. Their compute entry points throw `NotImplemented` with a phase number. `InferenceEngine::generate` checks the request before throwing.
 - `gpt2_info` prints the configuration and, on a CUDA build, queries devices and creates a cuBLAS handle.
 - `gpt2_smoke` allocates a device buffer, writes it from a kernel, and checks the copy back to the host.
+
+Phase 0 was validated on VALAR with CUDA enabled and NCCL disabled: `gpt2_info`, `gpt2_test_host`, `gpt2_smoke`, and CTest (2 tests).
+
+## Implemented in Phase 1
+
+- `scripts/export_weights.py` writes a GPT-2 Small directory. The conversion (Conv1D transpose and QKV split) happens in Python. The C++ loader does not transpose.
+- `WeightLoader::load` reads `manifest.txt` and `weights.bin`, checks the config, names, shapes, offsets, and FNV-1a checksums, and allocates one `Tensor` per stored parameter.
+- `GPT2Model` owns `wte`, `wpe`, and the final LayerNorm. Each `TransformerBlock` owns its own `TransformerBlockWeights`. `lm_head_weight()` returns the token embedding. There is one allocation for that matrix.
+- `gpt2_check_weights` loads a real GPT-2 Small export on CPU or CUDA and compares `samples.txt`.
+- Host tests use `tests/fixtures/tiny`. They do not download GPT-2.
+
+`GPT2Model::forward`, `TransformerBlock::forward`, `Attention::forward`, and `FeedForward::forward` still throw phase 3. Tensor parallel sizes 2 and 4 still throw phase 6 from `WeightLoader::load` and from `allreduce_fp32`. No weights are sharded.
+
+### Phase 0 interface changes
+
+- `WeightLoader::load` now returns `LoadReport` and takes a `Device`. An empty directory is still rejected. A missing directory throws `std::runtime_error`, not `NotImplemented`.
+- `GPT2Model` and `TransformerBlock` are move-only because they own `Tensor`s. `adopt_loaded_weights` and `set_weights` are the only ways to install parameters.
+- `Shape` can be built from a `std::vector<int64_t>` as well as an initializer list. Rank and dimension checks are the same.
+- A failed load that happens before `adopt_loaded_weights` leaves a previously loaded model unchanged. The loader builds a complete `ModelWeights` first, and a checksum or shape error destroys those temporary tensors.
 
 ## Planned
 
 | Phase | Work |
 | --- | --- |
-| 1 | Export Hugging Face GPT-2 weights to raw FP32 files and load them. |
 | 2 | Kernels for embedding, layer norm, causal softmax, GELU, and sampling, with unit tests. |
 | 3 | Single-GPU forward pass over a full sequence. |
 | 4 | Prefill, autoregressive decode, KV cache updates. Greedy argmax for the first correctness checks. |
@@ -35,7 +53,7 @@ PyTorch and Hugging Face stay outside the inference binary. They are for weight 
 
 `ParallelContext` is move-only so that Phase 6 can store one NCCL communicator without copying it. The model does not store a context. Callers pass it into `forward`. The engine owns one context. This project does not add data parallelism or pipeline parallelism, so the NCCL world size will equal the tensor-parallel size.
 
-`GPT2Model` owns 12 `TransformerBlock`s. Each block owns one `Attention` and one `FeedForward`. `InferenceEngine` owns the model and the context. `KVCache` stays outside the model so a forward pass can be tested with or without a cache. Phase 4's `generate` will own the cache for the request. `WeightLoader` will write parameters into the model in Phase 1; the single-GPU load must not call NCCL.
+`GPT2Model` owns 12 `TransformerBlock`s. Each block owns one `Attention` and one `FeedForward`. `InferenceEngine` owns the model and the context. `KVCache` stays outside the model so a forward pass can be tested with or without a cache. Phase 4's `generate` will own the cache for the request. `WeightLoader` writes parameters into the model. The load does not call NCCL. Tensor parallel size must be 1.
 
 Planned call sequence:
 
@@ -88,17 +106,21 @@ Phase 0 computation is FP32. INT32 is only for token ids.
 
 ### Hugging Face GPT-2 weight conversion (Phase 1)
 
-Hugging Face stores `c_attn`, `c_fc`, and `c_proj` in Conv1D layout `[in_features, out_features]`. The loader must transpose those matrices into `[out, in]`. The loader must also split fused `c_attn` into separate Q, K, and V. GPT-2 concatenates them as `[Q | K | V]`, each of width `hidden`, not interleaved by head.
+The on-disk layout is documented in [weight_format.md](weight_format.md). Short version: one little-endian FP32 `weights.bin`, plus `manifest.txt` with names, shapes, offsets, lengths, and checksums.
 
-Planned files, one raw little-endian FP32 array per tensor, plus a text manifest of name, shape, and filename:
+Hugging Face stores `c_attn`, `c_fc`, and `c_proj` in Conv1D layout `[in_features, out_features]`. `scripts/export_weights.py` transposes those matrices to `[out, in]` before writing them. It does not transpose `wte`, `wpe`, LayerNorm parameters, or biases. It splits fused `c_attn` after the transpose into separate Q, K, and V. GPT-2 concatenates them as `[Q | K | V]`, each of width `hidden`, not interleaved by head. The loader checks the resulting names and shapes. It does not transpose again.
+
+Stored tensors:
 
 - `wte` `[vocab, hidden]`, `wpe` `[max_seq, hidden]`
-- `ln_f_weight`, `ln_f_bias` `[hidden]`
-- per layer: `ln_1_*`, `q_*`, `k_*`, `v_*`, `attn_proj_*`, `ln_2_*`, `fc_*`, `proj_*`
+- `ln_f.weight`, `ln_f.bias` `[hidden]`
+- per layer `block.NN`: `ln_1`, `q`, `k`, `v`, `attn_proj`, `ln_2`, `fc`, `proj`, each with `.weight` and `.bias`
 
-`fc_weight` is `[intermediate, hidden]`. `proj_weight` is `[hidden, intermediate]`. `attn_proj_weight` is `[hidden, hidden]`. Q, K, and V weights are each `[hidden, hidden]`. The LM head is the transpose of `wte` when `tie_word_embeddings` is true; it is not a second copy.
+`fc.weight` is `[intermediate, hidden]`. `proj.weight` is `[hidden, intermediate]`. `attn_proj.weight`, `q.weight`, `k.weight`, and `v.weight` are `[hidden, hidden]`. `wte` is already `[vocab, hidden]`, which is the LM-head layout `[out, in]`. `GPT2Model::lm_head_weight()` returns that same buffer. The file does not store a second copy, and it does not store a transpose of `wte`.
 
-GELU for numerical checks is the OpenAI / Hugging Face `gelu_new` tanh approximation, not the erf form. The exact formula will live in one kernel in Phase 2.
+Column-parallel matrices keep the shard axis as dimension 0, so a future rank can take a contiguous row range. Row-parallel matrices keep the shard axis as the last dimension. Phase 1 does not slice them.
+
+GELU for numerical checks is the OpenAI / Hugging Face `gelu_new` tanh approximation, not the erf form. The exact formula will live in one kernel in Phase 2. The exporter only checks that the checkpoint says `gelu_new`. It does not apply GELU.
 
 ## KV cache
 

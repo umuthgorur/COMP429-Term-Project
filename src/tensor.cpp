@@ -30,15 +30,27 @@ std::size_t dtype_size(DType dtype) {
   throw std::invalid_argument("unsupported dtype");
 }
 
-Shape::Shape(std::initializer_list<std::int64_t> dimensions) : dimensions_(dimensions) {
-  if (dimensions_.size() > 8) {
+namespace {
+
+void validate_shape(const std::vector<std::int64_t>& dimensions) {
+  if (dimensions.size() > 8) {
     throw std::invalid_argument("shape rank must be <= 8");
   }
-  for (std::int64_t dimension : dimensions_) {
+  for (std::int64_t dimension : dimensions) {
     if (dimension < 0) {
       throw std::invalid_argument("shape dimensions must be >= 0");
     }
   }
+}
+
+}  // namespace
+
+Shape::Shape(std::initializer_list<std::int64_t> dimensions) : dimensions_(dimensions) {
+  validate_shape(dimensions_);
+}
+
+Shape::Shape(std::vector<std::int64_t> dimensions) : dimensions_(std::move(dimensions)) {
+  validate_shape(dimensions_);
 }
 
 std::int64_t Shape::operator[](int index) const {
