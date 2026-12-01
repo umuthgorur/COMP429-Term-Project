@@ -80,18 +80,19 @@ else()
 endif()
 
 if(NOT MSVC)
+  # -Wpedantic stays on host C++. NVCC inserts #line directives that GCC's
+  # pedantic mode warns about, so those flags are not forwarded to CUDA.
   add_compile_options(
     $<$<COMPILE_LANGUAGE:CXX>:-Wall>
     $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
     $<$<COMPILE_LANGUAGE:CXX>:-Wpedantic>
     $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wall>
     $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wextra>
-    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wpedantic>
   )
 endif()
 
-# The smoke kernel lives on the gpt2_smoke executable, not in this library.
-# A kernel inside a static library needs an extra device link that we do not need yet.
+# The smoke kernel stays on gpt2_smoke. Phase 2 kernels are in this library
+# and are device-linked when CUDA is enabled.
 set(GPT2_SOURCES
   src/config.cpp
   src/tensor.cpp
@@ -105,7 +106,22 @@ set(GPT2_SOURCES
   src/model.cpp
   src/inference_engine.cpp
   src/device_info.cpp
+  src/ops_cpu.cpp
 )
+
+if(GPT2_ENABLE_CUDA)
+  list(APPEND GPT2_SOURCES
+    kernels/embedding.cu
+    kernels/layer_norm.cu
+    kernels/softmax.cu
+    kernels/gelu.cu
+    kernels/sampling.cu
+    kernels/elementwise.cu
+    kernels/cublas_gemm.cu
+  )
+else()
+  list(APPEND GPT2_SOURCES src/ops_cuda_stub.cpp)
+endif()
 
 add_library(gpt2 STATIC ${GPT2_SOURCES})
 target_include_directories(gpt2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -118,6 +134,9 @@ endif()
 if(GPT2_ENABLE_CUDA)
   target_link_libraries(gpt2 PUBLIC CUDA::cudart CUDA::cublas)
   target_compile_definitions(gpt2 PUBLIC GPT2_HAS_CUDA=1)
+  # Device-link the static library so kernels survive into host executables.
+  set_target_properties(gpt2 PROPERTIES CUDA_RESOLVE_DEVICE_SYMBOLS ON)
+  target_include_directories(gpt2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kernels)
 endif()
 
 if(GPT2_ENABLE_NCCL)

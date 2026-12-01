@@ -1,6 +1,6 @@
 # Architecture
 
-This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. It does not run GPT-2. Sections below say whether a behavior exists now or is planned.
+This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. The model forward pass still throws. Sections below say whether a behavior exists now or is planned.
 
 ## Implemented in Phase 0
 
@@ -24,24 +24,33 @@ Phase 0 was validated on VALAR with CUDA enabled and NCCL disabled: `gpt2_info`,
 
 `GPT2Model::forward`, `TransformerBlock::forward`, `Attention::forward`, and `FeedForward::forward` still throw phase 3. Tensor parallel sizes 2 and 4 still throw phase 6 from `WeightLoader::load` and from `allreduce_fp32`. No weights are sharded.
 
-### Phase 0 interface changes
+Phase 1 was checked on the Mac and on VALAR. The export is `openai-community/gpt2` revision `607a30d783dfa663caf39e06633721c8d4cfcd7e`: 196 tensors, 124,439,808 parameters, 497,759,232 bytes. CPU and CUDA loads, including GPU readback, passed. Default CTest on that CUDA build passed 4 tests. The full-checkpoint test stays disabled in CTest and was run manually on both devices.
 
-- `WeightLoader::load` now returns `LoadReport` and takes a `Device`. An empty directory is still rejected. A missing directory throws `std::runtime_error`, not `NotImplemented`.
-- `GPT2Model` and `TransformerBlock` are move-only because they own `Tensor`s. `adopt_loaded_weights` and `set_weights` are the only ways to install parameters.
-- `Shape` can be built from a `std::vector<int64_t>` as well as an initializer list. Rank and dimension checks are the same.
-- A failed load that happens before `adopt_loaded_weights` leaves a previously loaded model unchanged. The loader builds a complete `ModelWeights` first, and a checksum or shape error destroys those temporary tensors.
+## Implemented in Phase 2
+
+`include/gpt2/ops.hpp` is the primitive interface. CPU code is always compiled. CUDA kernels are compiled only with `GPT2_ENABLE_CUDA=ON` and live under `kernels/`. A host-only build links stubs that throw if a CUDA device is requested.
+
+The operations are embedding lookup, layer norm, softmax, causal softmax, GPT-2 `gelu_new`, greedy argmax, temperature sampling, bias add, residual add, and a cuBLAS row-major GEMM. Definitions, launch geometry, and the GEMM transpose convention are in [cuda_kernels.md](cuda_kernels.md).
+
+These functions take caller-owned buffers. They do not build a forward pass and they do not read the KV cache. Host tests compare them with a double-precision formula and with a small PyTorch fixture. The CUDA tests compare device results with the CPU results; that comparison has not been run on this Mac, because there is no CUDA toolkit here.
 
 ## Planned
 
 | Phase | Work |
 | --- | --- |
-| 2 | Kernels for embedding, layer norm, causal softmax, GELU, and sampling, with unit tests. |
-| 3 | Single-GPU forward pass over a full sequence. |
+| 3 | Single-GPU forward pass over a full sequence, calling the Phase 2 primitives. |
 | 4 | Prefill, autoregressive decode, KV cache updates. Greedy argmax for the first correctness checks. |
 | 5 | Token-by-token comparison with Hugging Face. |
 | 6 | Megatron-style tensor parallelism and NCCL. |
 | 7 | Prefill throughput, decode latency, and an Nsight Systems trace of all-reduce. |
 | 8 | Report and final cleanup. |
+
+## Phase 0 interface changes
+
+- `WeightLoader::load` now returns `LoadReport` and takes a `Device`. An empty directory is still rejected. A missing directory throws `std::runtime_error`, not `NotImplemented`.
+- `GPT2Model` and `TransformerBlock` are move-only because they own `Tensor`s. `adopt_loaded_weights` and `set_weights` are the only ways to install parameters.
+- `Shape` can be built from a `std::vector<int64_t>` as well as an initializer list. Rank and dimension checks are the same.
+- A failed load that happens before `adopt_loaded_weights` leaves a previously loaded model unchanged. The loader builds a complete `ModelWeights` first, and a checksum or shape error destroys those temporary tensors.
 
 PyTorch and Hugging Face stay outside the inference binary. They are for weight export, tokenization, reference tokens, and comparison scripts.
 

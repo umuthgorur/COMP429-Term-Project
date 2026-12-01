@@ -1,0 +1,125 @@
+#pragma once
+
+#include "gpt2/tensor.hpp"
+
+#include <cstdint>
+
+namespace gpt2 {
+
+// Row-major GPT-2 primitives. CPU code always runs in this build.
+// Device::CUDA calls the CUDA implementation and throws if this binary was
+// built with GPT2_ENABLE_CUDA=OFF. stream is a cudaStream_t, or null for the
+// default stream. Host execution ignores stream. Kernels return without
+// synchronizing; tests synchronize before reading device memory.
+//
+// Index checks for embedding ids happen on the device during the normal call:
+// an out-of-range token or position writes zeros for that row and does not
+// read past the tables. validate_embedding_ids() is the separate host check.
+// It reads host pointers and throws. Do not pass it device pointers.
+
+enum class Transpose { No, Yes };
+
+// output[b, s, h] = wte[token_ids[b, s], h] + wpe[position, h]
+// position = position_ids[b, s] when position_ids != null.
+// Otherwise position = position_offset + s. Decode passes the absolute start
+// position as position_offset and a sequence length of 1.
+void embedding(const std::int32_t* token_ids, const std::int32_t* position_ids,
+               std::int32_t position_offset, const float* token_embeddings,
+               const float* position_embeddings, float* output, std::int64_t batch,
+               std::int64_t seq, std::int64_t hidden, std::int64_t vocab,
+               std::int64_t max_positions, Device device, void* stream = nullptr);
+
+void validate_embedding_ids(const std::int32_t* token_ids, const std::int32_t* position_ids,
+                            std::int32_t position_offset, std::int64_t batch, std::int64_t seq,
+                            std::int64_t vocab, std::int64_t max_positions);
+
+// GPT-2 layer norm over the last dimension. Variance divides by H.
+// gamma and beta have length hidden. epsilon for GPT-2 Small is 1e-5.
+// output may alias input: the kernel reads the whole row before writing it.
+// gamma and beta must not alias output.
+void layer_norm(const float* input, const float* gamma, const float* beta, float* output,
+                std::int64_t rows, std::int64_t hidden, float epsilon, Device device,
+                void* stream = nullptr);
+
+// Row-wise softmax. output may alias input.
+// A non-finite input is not a supported row and may produce non-finite output.
+// width 0 throws. There is no masked row here; use causal_softmax for that.
+void softmax(const float* input, float* output, std::int64_t rows, std::int64_t width,
+             Device device, void* stream = nullptr);
+
+// scores and output: [batch, heads, query_len, key_len], row-major.
+// Absolute positions are query_offset + q and key_offset + k.
+// A key is valid when its absolute position is <= the query's absolute position.
+// scale is applied inside this function, once. GPT-2 passes attention_scale(head_dim),
+// which is 1/sqrt(head_dim). Do not also scale the scores before the call.
+// Masked outputs are exactly 0. A row with no valid keys is all zeros.
+// output may alias scores. Non-finite scores are not supported.
+void causal_softmax(const float* scores, float* output, std::int64_t batch, std::int64_t heads,
+                    std::int64_t query_len, std::int64_t key_len, std::int32_t query_offset,
+                    std::int32_t key_offset, float scale, Device device, void* stream = nullptr);
+
+float attention_scale(int head_dim);
+
+// GPT-2 gelu_new. output may alias input. count 0 is a no-op.
+void gelu(const float* input, float* output, std::int64_t count, Device device,
+          void* stream = nullptr);
+
+// output[row, column] = input[row, column] + bias[column]
+// output may alias input. It must not alias bias.
+// The bias is the full row. A later tensor-parallel rank adds a row-parallel
+// bias once, after all-reduce, by calling this on the full hidden vector.
+void add_bias(const float* input, const float* bias, float* output, std::int64_t rows,
+              std::int64_t columns, Device device, void* stream = nullptr);
+
+// output[i] = left[i] + right[i]. output may alias either input.
+void add_residual(const float* left, const float* right, float* output, std::int64_t count,
+                  Device device, void* stream = nullptr);
+
+// Lowest index wins ties. logits: [batch, vocab]. token_ids: [batch].
+void greedy_sample(const float* logits, std::int32_t* token_ids, std::int64_t batch,
+                   std::int64_t vocab, Device device, void* stream = nullptr);
+
+// Inverse-CDF sample of softmax(logits / temperature).
+// temperature must be finite and > 0. seed and step select the draw.
+// Batch elements use different draws. The uniform generator is sample_uniform()
+// in detail/rng.hpp. CPU and CUDA may pick different ids for the same draw
+// because the scan order is not required to match; both implement the inverse CDF.
+void categorical_sample(const float* logits, std::int32_t* token_ids, std::int64_t batch,
+                        std::int64_t vocab, float temperature, std::uint64_t seed,
+                        std::uint64_t step, Device device, void* stream = nullptr);
+
+// One cuBLAS handle. Create it once and reuse it. The constructor throws when
+// CUDA was not compiled in. gemm() calls set_stream on every multiplication.
+class CublasHandle {
+ public:
+  CublasHandle();
+  ~CublasHandle();
+  CublasHandle(const CublasHandle&) = delete;
+  CublasHandle& operator=(const CublasHandle&) = delete;
+  CublasHandle(CublasHandle&& other) noexcept;
+  CublasHandle& operator=(CublasHandle&& other) noexcept;
+
+  void set_stream(void* stream);
+  void* get() const { return handle_; }
+
+ private:
+  void* handle_ = nullptr;
+};
+
+// C = alpha * op(A) * op(B) + beta * C, all row-major.
+// trans No:  A is [m, k], B is [k, n]
+// trans Yes: A is [k, m], B is [n, k]
+// C is [m, n]
+// On CUDA, handle must be non-null. On CPU, handle is ignored.
+// A zero m or n returns. A zero k writes beta * C.
+void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const float* a, Transpose trans_a,
+          const float* b, Transpose trans_b, float* c, float alpha, float beta, Device device,
+          CublasHandle* handle, void* stream = nullptr);
+
+// Y = alpha * X * W^T + beta * Y.
+// X is [tokens, in_features], W is [out_features, in_features], Y is [tokens, out_features].
+void linear(std::int64_t tokens, std::int64_t in_features, std::int64_t out_features, const float* x,
+            const float* weight, float* y, float alpha, float beta, Device device,
+            CublasHandle* handle, void* stream = nullptr);
+
+}  // namespace gpt2

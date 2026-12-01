@@ -53,8 +53,8 @@ docs/             architecture notes and the weight format
 | Phase | Status |
 | --- | --- |
 | 0. Project skeleton, config, interfaces, build, smoke test | Implemented and validated on VALAR. |
-| 1. Weight export and loading | Implemented. CPU loader tests passed locally. The real GPT-2 download, export, and CUDA load have not been run yet. |
-| 2. Custom kernels and unit tests | Not started |
+| 1. Weight export and loading | Implemented. Checked locally and on VALAR, including CUDA load and readback. |
+| 2. Custom CUDA primitives | Implemented and host-tested. CUDA kernels have not been compiled or run on VALAR yet. |
 | 3. Single-GPU forward | Not started |
 | 4. Prefill, decode, KV cache | Not started |
 | 5. Hugging Face token check | Not started |
@@ -76,6 +76,10 @@ The model cannot run a forward pass, attend, sample, or decode. Those entry poin
 
 `gpt2_check_weights` loads an exported GPT-2 Small directory, prints the configuration and checksums, and compares `samples.txt` with the loaded floats. `--device cuda` also copies every tensor back from the GPU and checks the checksum again. A load that skips samples is not a numerical check.
 
+`gpt2_test_ops_host` checks embedding, layer norm, softmax, causal softmax, GELU, sampling, bias, residual, and GEMM against explicit formulas and `tests/fixtures/ops/reference.txt`. It does not run a forward pass.
+
+`gpt2_test_ops_cuda` is built only with CUDA. It runs the same operations on the device and compares them with the CPU results, including a non-default stream and one reused cuBLAS handle.
+
 `gpt2_smoke` is built only with CUDA. It allocates device memory, launches a kernel, copies the result back, and checks it. That is an environment test, not a model test.
 
 ## Phase 0 on VALAR
@@ -90,7 +94,7 @@ This was run on the cluster and passed before Phase 1:
 - Modules: `cuda/12.9.1`, `cmake/3.29.2`. `nccl/2.28.9-cuda12.9` is available and was not required.
 - `gpt2_info` succeeded, `gpt2_test_host` passed, `gpt2_smoke` passed, and CTest passed 2 of 2 tests.
 
-The exact `--gres` string from that job was not written down in the repository. Confirm it with `sinfo` before requesting more than one GPU. A 2-GPU or 4-GPU job has not been tested.
+The verified single-GPU request is `--gres=gpu:tesla_t4:1`. A 2-GPU or 4-GPU job has not been tested.
 
 ## Phase 1 weights
 
@@ -166,6 +170,71 @@ GPT2_WEIGHTS_DIR=weights/gpt2 GPT2_WEIGHTS_DEVICE=cuda ./build/gpt2_test_weights
 
 `--device cuda` allocates each tensor on the GPU, copies host to device, and copies it back to recompute the checksum. That is separate from the CPU check. Neither check runs a transformer layer.
 
+That CUDA load was run on VALAR after the export above and passed, together with the manual full-checkpoint test on CPU and CUDA. Default CTest on the CUDA build passed 4 tests. `weights_full` stayed disabled and was invoked directly.
+
+## Phase 2 primitives
+
+The math building blocks are described in [docs/cuda_kernels.md](docs/cuda_kernels.md). The model still cannot run a forward pass.
+
+Regenerate the small PyTorch fixture, then run the host tests:
+
+```bash
+.venv/bin/python scripts/generate_ops_reference.py tests/fixtures/ops/reference.txt
+.venv/bin/python scripts/test_export_conversion.py
+clang++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -I include \
+  -DGPT2_OPS_FIXTURE="$PWD/tests/fixtures/ops/reference.txt" \
+  src/config.cpp src/tensor.cpp src/parallel_context.cpp src/kv_cache.cpp \
+  src/weights.cpp src/weight_loader.cpp src/attention.cpp src/feed_forward.cpp \
+  src/transformer_block.cpp src/model.cpp src/inference_engine.cpp \
+  src/device_info.cpp src/ops_cpu.cpp src/ops_cuda_stub.cpp \
+  tests/test_ops_host.cpp -o /tmp/gpt2_test_ops_host
+/tmp/gpt2_test_ops_host
+```
+
+With CMake on a machine that has it:
+
+```bash
+cmake -S . -B build-host -DGPT2_ENABLE_CUDA=OFF
+cmake --build build-host -j
+./build-host/gpt2_test_host
+./build-host/gpt2_test_weights
+./build-host/gpt2_test_ops_host
+```
+
+On VALAR, from the repository root, either submit `slurm/test_ops.sbatch` or use the interactive allocation that matches it:
+
+```bash
+srun --partition=t4_ai \
+  --account=comx29 \
+  --qos=comx29 \
+  --nodes=1 \
+  --ntasks=1 \
+  --cpus-per-task=2 \
+  --gres=gpu:tesla_t4:1 \
+  --mem=4G \
+  --time=00:15:00 \
+  --pty bash
+```
+
+Then:
+
+```bash
+module load cuda/12.9.1
+module load cmake/3.29.2
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_ARCHITECTURES=75 \
+  -DGPT2_ENABLE_CUDA=ON \
+  -DGPT2_ENABLE_NCCL=OFF
+cmake --build build -j 2
+./build/gpt2_test_host
+./build/gpt2_test_weights
+./build/gpt2_test_ops_host
+./build/gpt2_test_ops_cuda
+ctest --test-dir build --output-on-failure
+```
+
+`ctest` on that build runs `host`, `weights`, `ops_host`, and the GPU-labeled `smoke`, `weights_cuda`, and `ops_cuda`. A login node should use `ctest --test-dir build -LE gpu`. NCCL stays off. The CUDA primitive tests have not been run yet, so Phase 2 is not marked validated on the GPU. The forward pass is still phase 3.
+
 ## Build on a CUDA machine
 
 Confirm the GPU first (`nvidia-smi`). Use that compute capability below. The example value `75` is compute capability 7.5, not a default for this project.
@@ -210,6 +279,7 @@ cmake -S . -B build-host -DGPT2_ENABLE_CUDA=OFF
 cmake --build build-host -j
 ./build-host/gpt2_test_host
 ./build-host/gpt2_test_weights
+./build-host/gpt2_test_ops_host
 ./build-host/gpt2_info
 ```
 
@@ -219,8 +289,8 @@ cmake --build build-host -j
 
 Phase 0 answered the single-GPU toolchain questions above. These are still open before Phase 6 and before any performance claim:
 
-- The exact `--gres` syntax, and whether a job can request 2 and 4 GPUs.
+- Whether a job can request 2 and 4 GPUs. One GPU uses `--gres=gpu:tesla_t4:1`.
 - Whether login nodes can see GPUs.
 - Whether the installed NCCL builds and communicates, and whether that build expects MPI. The current plan is one process and one thread per GPU, without MPI. NCCL has not been compiled into this project.
 
-Phase 1 still needs a real export and a VALAR CUDA load before the pretrained values are treated as checked. See the commands above. Do not treat a passing tiny-fixture test as a GPT-2 numerical result.
+Phase 2 host tests passed on this Mac. The CUDA kernels in `kernels/` have not been compiled here. Do not treat a passing host primitive test as a GPU result, and do not treat either as a GPT-2 forward pass.

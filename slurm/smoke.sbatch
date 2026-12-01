@@ -17,8 +17,7 @@
 #SBATCH --time=00:15:00
 #SBATCH --output=results/smoke-%j.out
 
-# Confirm the GPU request syntax with: sinfo -o "%P %G %c %m"
-##SBATCH --gres=gpu:1
+#SBATCH --gres=gpu:tesla_t4:1
 
 set -euo pipefail
 
