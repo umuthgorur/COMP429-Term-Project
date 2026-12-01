@@ -9,21 +9,26 @@
 namespace gpt2 {
 namespace detail {
 
-__device__ float warp_sum(float value) {
+// Device-only helpers. static keeps the NVCC host stub inside this
+// translation unit; inline lets a TU include the header without using
+// every helper. __forceinline__ is the device call convention.
+#define GPT2_DEVICE_FN static inline __device__ __forceinline__
+
+GPT2_DEVICE_FN float warp_sum(float value) {
   for (int offset = 16; offset > 0; offset >>= 1) {
     value += __shfl_down_sync(0xffffffff, value, offset);
   }
   return value;
 }
 
-__device__ double warp_sum_double(double value) {
+GPT2_DEVICE_FN double warp_sum_double(double value) {
   for (int offset = 16; offset > 0; offset >>= 1) {
     value += __shfl_down_sync(0xffffffff, value, offset);
   }
   return value;
 }
 
-__device__ double block_sum_double(double value, double* shared) {
+GPT2_DEVICE_FN double block_sum_double(double value, double* shared) {
   const int lane = threadIdx.x & 31;
   const int warp = threadIdx.x >> 5;
   value = warp_sum_double(value);
@@ -43,7 +48,7 @@ __device__ double block_sum_double(double value, double* shared) {
   return shared[0];
 }
 
-__device__ float block_sum(float value, float* shared) {
+GPT2_DEVICE_FN float block_sum(float value, float* shared) {
   const int lane = threadIdx.x & 31;
   const int warp = threadIdx.x >> 5;
   value = warp_sum(value);
@@ -68,7 +73,7 @@ struct MaxSeen {
   int seen;
 };
 
-__device__ MaxSeen better_max(MaxSeen left, MaxSeen right) {
+GPT2_DEVICE_FN MaxSeen better_max(MaxSeen left, MaxSeen right) {
   if (!right.seen) {
     return left;
   }
@@ -78,7 +83,7 @@ __device__ MaxSeen better_max(MaxSeen left, MaxSeen right) {
   return left;
 }
 
-__device__ MaxSeen warp_max(MaxSeen value) {
+GPT2_DEVICE_FN MaxSeen warp_max(MaxSeen value) {
   for (int offset = 16; offset > 0; offset >>= 1) {
     MaxSeen other;
     other.value = __shfl_down_sync(0xffffffff, value.value, offset);
@@ -88,7 +93,7 @@ __device__ MaxSeen warp_max(MaxSeen value) {
   return value;
 }
 
-__device__ MaxSeen block_max(MaxSeen value, float* shared_values, int* shared_seen) {
+GPT2_DEVICE_FN MaxSeen block_max(MaxSeen value, float* shared_values, int* shared_seen) {
   const int lane = threadIdx.x & 31;
   const int warp = threadIdx.x >> 5;
   value = warp_max(value);
@@ -123,7 +128,7 @@ struct ArgMax {
   int index;
 };
 
-__device__ ArgMax better_arg(ArgMax left, ArgMax right) {
+GPT2_DEVICE_FN ArgMax better_arg(ArgMax left, ArgMax right) {
   if (right.index < 0) {
     return left;
   }
@@ -134,7 +139,7 @@ __device__ ArgMax better_arg(ArgMax left, ArgMax right) {
   return left;
 }
 
-__device__ ArgMax warp_arg(ArgMax value) {
+GPT2_DEVICE_FN ArgMax warp_arg(ArgMax value) {
   for (int offset = 16; offset > 0; offset >>= 1) {
     ArgMax other;
     other.value = __shfl_down_sync(0xffffffff, value.value, offset);
@@ -144,7 +149,7 @@ __device__ ArgMax warp_arg(ArgMax value) {
   return value;
 }
 
-__device__ ArgMax block_arg(ArgMax value, float* shared_values, int* shared_index) {
+GPT2_DEVICE_FN ArgMax block_arg(ArgMax value, float* shared_values, int* shared_index) {
   const int lane = threadIdx.x & 31;
   const int warp = threadIdx.x >> 5;
   value = warp_arg(value);
@@ -173,6 +178,8 @@ __device__ ArgMax block_arg(ArgMax value, float* shared_values, int* shared_inde
   gathered.index = shared_index[0];
   return gathered;
 }
+
+#undef GPT2_DEVICE_FN
 
 inline int row_grid(int rows) {
   if (rows < 1) {
