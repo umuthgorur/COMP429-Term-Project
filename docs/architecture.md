@@ -1,6 +1,6 @@
 # Architecture
 
-This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. The model forward pass still throws. Sections below say whether a behavior exists now or is planned.
+This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. Phase 3 runs a single-device forward pass. Generation, the KV cache, and multi-GPU execution are still later phases.
 
 ## Implemented in Phase 0
 
@@ -8,7 +8,7 @@ This document records the component boundaries and the tensor rules the three of
 - `Tensor` owns one contiguous CPU or CUDA buffer. Copies are disabled. The destructor frees the buffer.
 - `ParallelContext` stores the tensor-parallel size, rank, and CUDA device id. A one-GPU all-reduce is a no-op. A multi-GPU all-reduce throws `NotImplemented`.
 - `KVCache` describes the per-rank cache shape and can allocate it on a CUDA build. It does not fill the cache.
-- `Attention`, `FeedForward`, `TransformerBlock`, `GPT2Model`, and `InferenceEngine` construct real objects. Their compute entry points throw `NotImplemented` with a phase number. `InferenceEngine::generate` checks the request before throwing.
+- `Attention`, `FeedForward`, `TransformerBlock`, `GPT2Model`, and `InferenceEngine` construct real objects. `InferenceEngine::generate` checks the request and then throws phase 4. The forward methods are implemented in Phase 3.
 - `gpt2_info` prints the configuration and, on a CUDA build, queries devices and creates a cuBLAS handle.
 - `gpt2_smoke` allocates a device buffer, writes it from a kernel, and checks the copy back to the host.
 
@@ -22,7 +22,7 @@ Phase 0 was validated on VALAR with CUDA enabled and NCCL disabled: `gpt2_info`,
 - `gpt2_check_weights` loads a real GPT-2 Small export on CPU or CUDA and compares `samples.txt`.
 - Host tests use `tests/fixtures/tiny`. They do not download GPT-2.
 
-`GPT2Model::forward`, `TransformerBlock::forward`, `Attention::forward`, and `FeedForward::forward` still throw phase 3. Tensor parallel sizes 2 and 4 still throw phase 6 from `WeightLoader::load` and from `allreduce_fp32`. No weights are sharded.
+Tensor parallel sizes 2 and 4 still throw phase 6 from `WeightLoader::load`, from `allreduce_fp32`, and from the forward pass. No weights are sharded.
 
 Phase 1 was checked on the Mac and on VALAR. The export is `openai-community/gpt2` revision `607a30d783dfa663caf39e06633721c8d4cfcd7e`: 196 tensors, 124,439,808 parameters, 497,759,232 bytes. CPU and CUDA loads, including GPU readback, passed. Default CTest on that CUDA build passed 4 tests. The full-checkpoint test stays disabled in CTest and was run manually on both devices.
 
@@ -32,13 +32,21 @@ Phase 1 was checked on the Mac and on VALAR. The export is `openai-community/gpt
 
 The operations are embedding lookup, layer norm, softmax, causal softmax, GPT-2 `gelu_new`, greedy argmax, temperature sampling, bias add, residual add, and a cuBLAS row-major GEMM. Definitions, launch geometry, and the GEMM transpose convention are in [cuda_kernels.md](cuda_kernels.md).
 
-These functions take caller-owned buffers. They do not build a forward pass and they do not read the KV cache. Host tests compare them with a double-precision formula and with a small PyTorch fixture. The CUDA tests compare device results with the CPU results; that comparison has not been run on this Mac, because there is no CUDA toolkit here.
+These functions take caller-owned buffers. They do not read the KV cache. Host tests compare them with a double-precision formula and with a small PyTorch fixture. The CUDA primitive tests passed on a VALAR Tesla T4. This Mac cannot compile them.
+
+## Implemented in Phase 3
+
+`GPT2Model::forward` runs token and position embeddings, every pre-norm block, the final LayerNorm, and the tied LM head. `Attention::forward` and `FeedForward::forward` are the two branches inside a block. The math, layouts, workspace, and tolerances are in [forward_pass.md](forward_pass.md).
+
+A forward with `tensor_parallel_size` other than 1 throws phase 6. A non-null `KVCache*` throws phase 4. `InferenceEngine::generate` still throws phase 4 after it validates the request. There is no autoregressive loop and no NCCL call.
+
+The CUDA forward path is written and is not yet compiled or run on VALAR. The CPU path was checked locally against the synthetic fixture and against a short Hugging Face logit file.
 
 ## Planned
 
 | Phase | Work |
 | --- | --- |
-| 3 | Single-GPU forward pass over a full sequence, calling the Phase 2 primitives. |
+| 3 | Single-GPU forward. CPU path checked locally. CUDA path is implemented and waiting for VALAR. |
 | 4 | Prefill, autoregressive decode, KV cache updates. Greedy argmax for the first correctness checks. |
 | 5 | Token-by-token comparison with Hugging Face. |
 | 6 | Megatron-style tensor parallelism and NCCL. |
@@ -103,13 +111,13 @@ Activations and logits:
 
 Weights are stored as `[out_features, in_features]`, which is the PyTorch `nn.Linear` layout. A matrix-vector step is `y = x @ W^T` with `W` shaped `[out, in]`.
 
-cuBLAS stores matrices column-major. The planned GEMM wrapper will swap operands so our buffers can stay row-major:
+cuBLAS stores matrices column-major. `gemm` swaps operands so our buffers stay row-major:
 
 ```
 C_row[M, N] = A_row[M, K] @ B_row[K, N]
 ```
 
-is the column-major product `C^T = B^T @ A^T`. For a weight stored as `[out, in]`, the call uses `B = W` and `N = out`. That wrapper does not exist yet. Do not call `cublasSgemm` ad hoc with a private layout.
+is the column-major product `C^T = B^T @ A^T`. For a weight stored as `[out, in]`, the call uses `B = W` and `N = out`. Attention scores use `gemm_strided_batched` with the same convention. Do not call `cublasSgemm` ad hoc with a private layout.
 
 Phase 0 computation is FP32. INT32 is only for token ids.
 

@@ -104,6 +104,7 @@ set(GPT2_SOURCES
   src/feed_forward.cpp
   src/transformer_block.cpp
   src/model.cpp
+  src/forward_workspace.cpp
   src/inference_engine.cpp
   src/device_info.cpp
   src/ops_cpu.cpp
@@ -118,6 +119,7 @@ if(GPT2_ENABLE_CUDA)
     kernels/sampling.cu
     kernels/elementwise.cu
     kernels/cublas_gemm.cu
+    kernels/layout.cu
   )
 else()
   list(APPEND GPT2_SOURCES src/ops_cuda_stub.cpp)
@@ -172,6 +174,9 @@ target_link_libraries(gpt2_info PRIVATE gpt2)
 
 add_executable(gpt2_check_weights src/check_weights.cpp)
 target_link_libraries(gpt2_check_weights PRIVATE gpt2)
+
+add_executable(gpt2_forward src/forward_main.cpp)
+target_link_libraries(gpt2_forward PRIVATE gpt2)
 
 enable_testing()
 add_subdirectory(tests)

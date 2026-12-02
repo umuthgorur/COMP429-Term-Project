@@ -46,5 +46,17 @@ void gemm_cuda(void* handle, int m, int n, int k, const float* a, Transpose tran
                const float* b, Transpose trans_b, float* c, float alpha, float beta,
                void* stream);
 
+void gemm_strided_batched_cuda(void* handle, int batch, int m, int n, int k, const float* a,
+                               Transpose trans_a, long long stride_a, const float* b,
+                               Transpose trans_b, long long stride_b, float* c, long long stride_c,
+                               float alpha, float beta, void* stream);
+
+void split_heads_cuda(const float* token_major, float* head_major, int batch, int seq, int heads,
+                      int head_dim, void* stream);
+void merge_heads_cuda(const float* head_major, float* token_major, int batch, int seq, int heads,
+                      int head_dim, void* stream);
+void gather_token_cuda(const float* src, float* dst, int batch, int seq, int hidden, int token_index,
+                       void* stream);
+
 }  // namespace detail
 }  // namespace gpt2

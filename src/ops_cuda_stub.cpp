@@ -54,6 +54,14 @@ void gemm_cuda(void*, int, int, int, const float*, Transpose, const float*, Tran
                float, float, void*) {
   missing();
 }
+void gemm_strided_batched_cuda(void*, int, int, int, int, const float*, Transpose, long long,
+                               const float*, Transpose, long long, float*, long long, float, float,
+                               void*) {
+  missing();
+}
+void split_heads_cuda(const float*, float*, int, int, int, int, void*) { missing(); }
+void merge_heads_cuda(const float*, float*, int, int, int, int, void*) { missing(); }
+void gather_token_cuda(const float*, float*, int, int, int, int, void*) { missing(); }
 
 }  // namespace detail
 }  // namespace gpt2

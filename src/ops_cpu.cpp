@@ -544,4 +544,165 @@ void linear(std::int64_t tokens, std::int64_t in_features, std::int64_t out_feat
        device, handle, stream);
 }
 
+void gemm_strided_batched(std::int64_t batch, std::int64_t m, std::int64_t n, std::int64_t k,
+                          const float* a, Transpose trans_a, std::int64_t stride_a, const float* b,
+                          Transpose trans_b, std::int64_t stride_b, float* c, std::int64_t stride_c,
+                          float alpha, float beta, Device device, CublasHandle* handle,
+                          void* stream) {
+  require_cpu_or_cuda(device);
+  const int batch_i = as_int(batch, "batch");
+  const int m_i = as_int(m, "m");
+  const int n_i = as_int(n, "n");
+  const int k_i = as_int(k, "k");
+  require_finite(alpha, "alpha");
+  require_finite(beta, "beta");
+  if (batch_i == 0 || m_i == 0 || n_i == 0) {
+    return;
+  }
+  const std::int64_t a_count = checked_mul(m, k);
+  const std::int64_t b_count = checked_mul(n, k);
+  const std::int64_t c_count = checked_mul(m, n);
+  if (batch_i > 1 && (stride_a < a_count || stride_b < b_count || stride_c < c_count)) {
+    ops_error("batched GEMM stride is smaller than one matrix");
+  }
+  if (stride_a < 0 || stride_b < 0 || stride_c < 0) {
+    ops_error("batched GEMM stride is negative");
+  }
+  if (k_i > 0) {
+    require_pointer(a, a_count, "A");
+    require_pointer(b, b_count, "B");
+  }
+  require_pointer(c, c_count, "C");
+  if (device == Device::CUDA && handle == nullptr) {
+    ops_error("CUDA gemm requires a CublasHandle");
+  }
+  if (device == Device::CPU) {
+    for (int index = 0; index < batch_i; ++index) {
+      const std::int64_t step = index;
+      gemm(m, n, k, a + step * stride_a, trans_a, b + step * stride_b, trans_b, c + step * stride_c,
+           alpha, beta, Device::CPU, nullptr, nullptr);
+    }
+    return;
+  }
+  detail::gemm_strided_batched_cuda(handle->get(), batch_i, m_i, n_i, k_i, a, trans_a, stride_a, b,
+                                    trans_b, stride_b, c, stride_c, alpha, beta, stream);
+}
+
+namespace {
+
+std::int64_t token_major_index(int batch_index, int seq_index, int head, int dim, int seq,
+                               int heads, int head_dim) {
+  const int hidden = heads * head_dim;
+  return (static_cast<std::int64_t>(batch_index) * seq + seq_index) * hidden +
+         static_cast<std::int64_t>(head) * head_dim + dim;
+}
+
+std::int64_t head_major_index(int batch_index, int seq_index, int head, int dim, int seq, int heads,
+                              int head_dim) {
+  return ((static_cast<std::int64_t>(batch_index) * heads + head) * seq + seq_index) * head_dim +
+         dim;
+}
+
+void check_head_layout(std::int64_t batch, std::int64_t seq, std::int64_t heads,
+                       std::int64_t head_dim, const float* token_major, const float* head_major) {
+  const int batch_i = as_int(batch, "batch");
+  const int seq_i = as_int(seq, "seq");
+  const int heads_i = as_int(heads, "heads");
+  const int dim_i = as_int(head_dim, "head_dim");
+  if (batch_i == 0 || seq_i == 0 || heads_i == 0 || dim_i == 0) {
+    return;
+  }
+  const std::int64_t count = checked_mul(checked_mul(batch, seq), checked_mul(heads, head_dim));
+  require_pointer(token_major, count, "token_major");
+  require_pointer(head_major, count, "head_major");
+  (void)batch_i;
+  (void)seq_i;
+  (void)heads_i;
+  (void)dim_i;
+}
+
+}  // namespace
+
+void split_heads(const float* token_major, float* head_major, std::int64_t batch, std::int64_t seq,
+                 std::int64_t heads, std::int64_t head_dim, Device device, void* stream) {
+  require_cpu_or_cuda(device);
+  const int batch_i = as_int(batch, "batch");
+  const int seq_i = as_int(seq, "seq");
+  const int heads_i = as_int(heads, "heads");
+  const int dim_i = as_int(head_dim, "head_dim");
+  if (batch_i == 0 || seq_i == 0 || heads_i == 0 || dim_i == 0) {
+    return;
+  }
+  check_head_layout(batch, seq, heads, head_dim, token_major, head_major);
+  if (device == Device::CPU) {
+    for (int b = 0; b < batch_i; ++b) {
+      for (int h = 0; h < heads_i; ++h) {
+        for (int s = 0; s < seq_i; ++s) {
+          for (int d = 0; d < dim_i; ++d) {
+            head_major[head_major_index(b, s, h, d, seq_i, heads_i, dim_i)] =
+                token_major[token_major_index(b, s, h, d, seq_i, heads_i, dim_i)];
+          }
+        }
+      }
+    }
+    return;
+  }
+  detail::split_heads_cuda(token_major, head_major, batch_i, seq_i, heads_i, dim_i, stream);
+}
+
+void merge_heads(const float* head_major, float* token_major, std::int64_t batch, std::int64_t seq,
+                 std::int64_t heads, std::int64_t head_dim, Device device, void* stream) {
+  require_cpu_or_cuda(device);
+  const int batch_i = as_int(batch, "batch");
+  const int seq_i = as_int(seq, "seq");
+  const int heads_i = as_int(heads, "heads");
+  const int dim_i = as_int(head_dim, "head_dim");
+  if (batch_i == 0 || seq_i == 0 || heads_i == 0 || dim_i == 0) {
+    return;
+  }
+  check_head_layout(batch, seq, heads, head_dim, token_major, head_major);
+  if (device == Device::CPU) {
+    for (int b = 0; b < batch_i; ++b) {
+      for (int h = 0; h < heads_i; ++h) {
+        for (int s = 0; s < seq_i; ++s) {
+          for (int d = 0; d < dim_i; ++d) {
+            token_major[token_major_index(b, s, h, d, seq_i, heads_i, dim_i)] =
+                head_major[head_major_index(b, s, h, d, seq_i, heads_i, dim_i)];
+          }
+        }
+      }
+    }
+    return;
+  }
+  detail::merge_heads_cuda(head_major, token_major, batch_i, seq_i, heads_i, dim_i, stream);
+}
+
+void gather_token(const float* src, float* dst, std::int64_t batch, std::int64_t seq,
+                  std::int64_t hidden, std::int64_t token_index, Device device, void* stream) {
+  require_cpu_or_cuda(device);
+  const int batch_i = as_int(batch, "batch");
+  const int seq_i = as_int(seq, "seq");
+  const int hidden_i = as_int(hidden, "hidden");
+  const int token_i = as_int(token_index, "token_index");
+  if (batch_i == 0 || hidden_i == 0) {
+    return;
+  }
+  if (seq_i <= 0 || token_i >= seq_i) {
+    ops_error("gather token index is out of range");
+  }
+  require_pointer(src, checked_mul(checked_mul(batch, seq), hidden), "src");
+  require_pointer(dst, checked_mul(batch, hidden), "dst");
+  if (device == Device::CPU) {
+    for (int b = 0; b < batch_i; ++b) {
+      const float* row = src + (static_cast<std::int64_t>(b) * seq_i + token_i) * hidden_i;
+      float* out = dst + static_cast<std::int64_t>(b) * hidden_i;
+      for (int h = 0; h < hidden_i; ++h) {
+        out[h] = row[h];
+      }
+    }
+    return;
+  }
+  detail::gather_token_cuda(src, dst, batch_i, seq_i, hidden_i, token_i, stream);
+}
+
 }  // namespace gpt2

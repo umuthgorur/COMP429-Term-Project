@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gpt2/forward.hpp"
 #include "gpt2/transformer_block.hpp"
 #include "gpt2/weights.hpp"
 
@@ -36,11 +37,22 @@ class GPT2Model {
   // A throw leaves the previous weights in place.
   void adopt_loaded_weights(ModelWeights weights);
 
-  // input_ids: [batch, seq] INT32 token ids.
-  // logits: [batch, seq, vocab] FP32. Not written until Phase 3.
-  // cache: optional KV cache, used starting in Phase 4.
+  // input_ids: [batch, seq] INT32 token ids, on CPU or on the weight device.
+  // Host ids are validated before any copy to CUDA. Device ids are copied back
+  // and validated before the embedding kernel runs.
+  // logits: [batch, seq, vocab] FP32 on the weight device, raw scores, no softmax.
+  // cache must be null. A cache throws phase 4. Tensor-parallel size other than
+  // 1 throws phase 6.
+  // Uses position ids 0 .. seq-1. Logits are the full sequence.
+  void forward(const ParallelContext& parallel, const Tensor& input_ids, KVCache* cache,
+               Tensor& logits) const;
+
+  // request selects explicit host position ids, a position offset, last-token
+  // logits [batch, vocab], and the CUDA stream. See ForwardRequest.
+  // The workspace inside this model is reused and is not safe to share across
+  // threads. Caller-owned logits stay valid across a later forward.
   void forward(const ParallelContext& parallel, const Tensor& input_ids,
-               KVCache* cache, Tensor& logits) const;
+               const ForwardRequest& request, KVCache* cache, Tensor& logits) const;
 
  private:
   const Tensor& require_embedding(const Tensor& tensor, const char* name) const;
@@ -52,6 +64,7 @@ class GPT2Model {
   Tensor final_ln_weight_;
   Tensor final_ln_bias_;
   bool has_weights_ = false;
+  mutable ForwardWorkspace workspace_;
 };
 
 }  // namespace gpt2

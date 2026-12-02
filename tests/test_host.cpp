@@ -263,13 +263,13 @@ void test_reserved_phases() {
 
   gpt2::Tensor input_ids(gpt2::Shape{1, 1}, gpt2::DType::INT32, gpt2::Device::CPU);
   gpt2::Tensor logits;
-  bool phase3 = false;
+  bool unloaded = false;
   try {
     model.forward(parallel, input_ids, nullptr, logits);
-  } catch (const gpt2::NotImplemented& ex) {
-    phase3 = ex.phase() == 3;
+  } catch (const std::runtime_error& ex) {
+    unloaded = std::string(ex.what()).find("not loaded") != std::string::npos;
   }
-  CHECK(phase3);
+  CHECK(unloaded);
 
   gpt2::InferenceEngine engine(gpt2::ModelConfig::gpt2_small(), gpt2::ParallelContext(4, 0, 0));
   CHECK(engine.parallel().tensor_parallel_size() == 4);

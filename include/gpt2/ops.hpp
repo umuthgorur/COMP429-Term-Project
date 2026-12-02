@@ -123,4 +123,26 @@ void linear(std::int64_t tokens, std::int64_t in_features, std::int64_t out_feat
             const float* weight, float* y, float alpha, float beta, Device device,
             CublasHandle* handle, void* stream = nullptr);
 
+// batch independent row-major products, same transpose rules as gemm.
+// Matrix i starts at element i * stride. A stride smaller than one matrix is rejected
+// when batch > 1. The CUDA path is one cublasSgemmStridedBatched call.
+void gemm_strided_batched(std::int64_t batch, std::int64_t m, std::int64_t n, std::int64_t k,
+                          const float* a, Transpose trans_a, std::int64_t stride_a, const float* b,
+                          Transpose trans_b, std::int64_t stride_b, float* c, std::int64_t stride_c,
+                          float alpha, float beta, Device device, CublasHandle* handle,
+                          void* stream = nullptr);
+
+// Token-major [batch, seq, heads * head_dim] <-> head-major [batch, heads, seq, head_dim].
+// These are copies. The two layouts are not the same memory order.
+// head_dim * heads must equal the token-major hidden size.
+void split_heads(const float* token_major, float* head_major, std::int64_t batch, std::int64_t seq,
+                 std::int64_t heads, std::int64_t head_dim, Device device, void* stream = nullptr);
+void merge_heads(const float* head_major, float* token_major, std::int64_t batch, std::int64_t seq,
+                 std::int64_t heads, std::int64_t head_dim, Device device, void* stream = nullptr);
+
+// Copies token_index from each batch row. src is [batch, seq, hidden], dst is [batch, hidden].
+void gather_token(const float* src, float* dst, std::int64_t batch, std::int64_t seq,
+                  std::int64_t hidden, std::int64_t token_index, Device device,
+                  void* stream = nullptr);
+
 }  // namespace gpt2

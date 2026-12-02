@@ -103,6 +103,6 @@ cublasSgemm(handle, T, N, out, tokens, in, &alpha, W, in, X, in, &beta, Y, out)
 
 Square or symmetric matrices hide a swapped transpose. The host test uses a 2×3 times 4×3 weight whose rows are not permutations of each other, and a 2×2 product with an explicit transpose on A.
 
-## What is still Phase 3
+## Forward pass
 
-`Attention::forward`, `FeedForward::forward`, `TransformerBlock::forward`, and `GPT2Model::forward` still throw phase 3. These primitives are not wired into that path. KV cache updates, the decode loop, and NCCL are later phases.
+Phase 3 calls these primitives from `GPT2Model::forward`. Head layout and strided batched GEMM were added for attention. The forward contract is in [forward_pass.md](forward_pass.md). KV-cache updates, the decode loop, and NCCL are later phases. `gemm_strided_batched` uses the same operand swap as `cublasSgemm`, then `cublasSgemmStridedBatched`.

@@ -54,8 +54,8 @@ docs/             architecture notes and the weight format
 | --- | --- |
 | 0. Project skeleton, config, interfaces, build, smoke test | Implemented and validated on VALAR. |
 | 1. Weight export and loading | Implemented. Checked locally and on VALAR, including CUDA load and readback. |
-| 2. Custom CUDA primitives | Implemented and host-tested. CUDA kernels have not been compiled or run on VALAR yet. |
-| 3. Single-GPU forward | Not started |
+| 2. Custom CUDA primitives | Implemented. Host-tested locally and CUDA-tested on a VALAR Tesla T4. |
+| 3. Single-GPU forward | Implemented. CPU tests passed locally, including a short pretrained comparison. CUDA forward has not been compiled or run on VALAR. |
 | 4. Prefill, decode, KV cache | Not started |
 | 5. Hugging Face token check | Not started |
 | 6. Tensor parallelism and NCCL | Not started |
@@ -66,7 +66,9 @@ Component boundaries, the memory layout, and the tensor-parallel plan are in [do
 
 ## What runs today
 
-The model cannot run a forward pass, attend, sample, or decode. Those entry points still throw `gpt2::NotImplemented`.
+`gpt2_forward` loads a weight directory and runs one forward pass. It prints the logit shape, whether every logit is finite, and the top-k ids at the last position. It does not generate text. `InferenceEngine::generate` still throws phase 4. A forward with tensor-parallel size 2 or 4 throws phase 6. A non-null KV cache throws phase 4.
+
+The forward math is described in [docs/forward_pass.md](docs/forward_pass.md).
 
 `gpt2_info` prints the GPT-2 Small configuration, checks tensor-parallel sizes 1, 2, and 4, and on a CUDA build lists visible GPUs and opens a cuBLAS handle.
 
@@ -76,7 +78,13 @@ The model cannot run a forward pass, attend, sample, or decode. Those entry poin
 
 `gpt2_check_weights` loads an exported GPT-2 Small directory, prints the configuration and checksums, and compares `samples.txt` with the loaded floats. `--device cuda` also copies every tensor back from the GPU and checks the checksum again. A load that skips samples is not a numerical check.
 
-`gpt2_test_ops_host` checks embedding, layer norm, softmax, causal softmax, GELU, sampling, bias, residual, and GEMM against explicit formulas and `tests/fixtures/ops/reference.txt`. It does not run a forward pass.
+`gpt2_test_ops_host` checks embedding, layer norm, softmax, causal softmax, GELU, sampling, bias, residual, and GEMM against explicit formulas and `tests/fixtures/ops/reference.txt`.
+
+`gpt2_test_forward_host` checks head layout, attention, the feed-forward network, one transformer block, and a two-layer synthetic model against `tests/fixtures/forward/synthetic.txt`.
+
+`gpt2_test_forward_cuda` is built only with CUDA. It runs that same suite on the device.
+
+`gpt2_test_forward_full` is disabled in CTest. It loads `weights/gpt2` and compares short sequences with `tests/fixtures/forward/pretrained.bin`, which is generated locally and not committed.
 
 `gpt2_test_ops_cuda` is built only with CUDA. It runs the same operations on the device and compares them with the CPU results, including a non-default stream and one reused cuBLAS handle.
 

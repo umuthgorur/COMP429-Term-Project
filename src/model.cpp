@@ -1,12 +1,16 @@
 #include "gpt2/model.hpp"
 
+#include "gpt2/checked_arith.hpp"
 #include "gpt2/errors.hpp"
 #include "gpt2/kv_cache.hpp"
+#include "gpt2/ops.hpp"
 #include "gpt2/parallel_context.hpp"
 #include "gpt2/tensor.hpp"
 
+#include <cstring>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace gpt2 {
 namespace {
@@ -114,11 +118,115 @@ void GPT2Model::adopt_loaded_weights(ModelWeights weights) {
 
 void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids, KVCache* cache,
                         Tensor& logits) const {
-  (void)parallel;
-  (void)input_ids;
-  (void)cache;
-  (void)logits;
-  throw NotImplemented(3, "GPT2Model::forward");
+  forward(parallel, input_ids, ForwardRequest{}, cache, logits);
+}
+
+void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids,
+                        const ForwardRequest& request, KVCache* cache, Tensor& logits) const {
+  if (!has_weights_) {
+    throw std::runtime_error("model weights are not loaded");
+  }
+  if (parallel.tensor_parallel_size() != 1) {
+    throw NotImplemented(6, "GPT2Model::forward tensor parallel");
+  }
+  if (cache != nullptr) {
+    throw NotImplemented(4, "GPT2Model::forward KVCache");
+  }
+  if (config_.gelu != GeluType::TanhApprox) {
+    throw std::invalid_argument("forward requires gelu_new (tanh approximation)");
+  }
+  if (!config_.tie_word_embeddings) {
+    throw std::invalid_argument("forward requires tied token embeddings");
+  }
+  if (input_ids.dtype() != DType::INT32 || input_ids.shape().rank() != 2) {
+    throw std::invalid_argument("input ids must be INT32 [batch, seq]");
+  }
+  const std::int64_t batch = input_ids.shape()[0];
+  const std::int64_t seq = input_ids.shape()[1];
+  if (batch <= 0 || seq <= 0) {
+    throw std::invalid_argument("batch and sequence length must be positive");
+  }
+  if (seq > config_.max_seq_len) {
+    throw std::invalid_argument("sequence length exceeds max_seq_len");
+  }
+  const Device device = token_embedding_.device();
+  if (input_ids.device() != Device::CPU && input_ids.device() != device) {
+    throw std::invalid_argument("input ids must live on the host or on the weight device");
+  }
+  if (position_embedding_.device() != device || final_ln_weight_.device() != device ||
+      final_ln_bias_.device() != device) {
+    throw std::invalid_argument("model weights are not on one device");
+  }
+  const std::int64_t count = checked_mul(batch, seq);
+  std::vector<std::int32_t> host_tokens(static_cast<std::size_t>(count));
+  if (input_ids.device() == Device::CPU) {
+    std::memcpy(host_tokens.data(), input_ids.data(), static_cast<std::size_t>(count) * sizeof(std::int32_t));
+  } else {
+    input_ids.copy_to_host(host_tokens.data(), static_cast<std::size_t>(count) * sizeof(std::int32_t));
+  }
+  const std::int32_t* position_ids = request.position_ids;
+  const std::int32_t offset = position_ids == nullptr ? request.position_offset : 0;
+  if (position_ids == nullptr && request.position_offset < 0) {
+    throw std::invalid_argument("position offset is negative");
+  }
+  validate_embedding_ids(host_tokens.data(), position_ids, offset, batch, seq, config_.vocab_size,
+                         config_.max_seq_len);
+
+  const bool last_only = request.last_token_only;
+  if (logits.dtype() != DType::FP32 || logits.device() != device) {
+    throw std::invalid_argument("logits must be FP32 on the weight device");
+  }
+  if (last_only) {
+    if (logits.shape().rank() != 2 || logits.shape()[0] != batch ||
+        logits.shape()[1] != config_.vocab_size) {
+      throw std::invalid_argument("last-token logits must be FP32 [batch, vocab]");
+    }
+  } else if (logits.shape().rank() != 3 || logits.shape()[0] != batch || logits.shape()[1] != seq ||
+             logits.shape()[2] != config_.vocab_size) {
+    throw std::invalid_argument("logits must be FP32 [batch, seq, vocab]");
+  }
+
+  workspace_.prepare(config_, batch, seq, device, last_only);
+  workspace_.set_stream(request.stream);
+  const std::int32_t* token_pointer = host_tokens.data();
+  const std::int32_t* position_pointer = position_ids;
+  if (device == Device::CUDA) {
+    workspace_.device_tokens.copy_from_host(host_tokens.data(),
+                                            static_cast<std::size_t>(count) * sizeof(std::int32_t));
+    token_pointer = static_cast<const std::int32_t*>(workspace_.device_tokens.data());
+    if (position_ids != nullptr) {
+      workspace_.device_positions.copy_from_host(
+          position_ids, static_cast<std::size_t>(count) * sizeof(std::int32_t));
+      position_pointer = static_cast<const std::int32_t*>(workspace_.device_positions.data());
+    }
+  }
+
+  embedding(token_pointer, position_pointer, offset,
+            static_cast<const float*>(token_embedding_.data()),
+            static_cast<const float*>(position_embedding_.data()),
+            static_cast<float*>(workspace_.state.data()), batch, seq, config_.hidden_size,
+            config_.vocab_size, config_.max_seq_len, device, workspace_.stream());
+  for (const TransformerBlock& block : blocks_) {
+    block.forward(parallel, workspace_.state, nullptr, workspace_.state, workspace_);
+  }
+  const std::int64_t tokens = count;
+  layer_norm(static_cast<const float*>(workspace_.state.data()),
+             static_cast<const float*>(final_ln_weight_.data()),
+             static_cast<const float*>(final_ln_bias_.data()),
+             static_cast<float*>(workspace_.norm.data()), tokens, config_.hidden_size,
+             config_.layer_norm_eps, device, workspace_.stream());
+
+  const float* hidden = static_cast<const float*>(workspace_.norm.data());
+  std::int64_t rows = tokens;
+  if (last_only) {
+    gather_token(hidden, static_cast<float*>(workspace_.gathered.data()), batch, seq,
+                 config_.hidden_size, seq - 1, device, workspace_.stream());
+    hidden = static_cast<const float*>(workspace_.gathered.data());
+    rows = batch;
+  }
+  linear(rows, config_.hidden_size, config_.vocab_size, hidden,
+         static_cast<const float*>(token_embedding_.data()), static_cast<float*>(logits.data()),
+         1.f, 0.f, device, workspace_.handle(), workspace_.stream());
 }
 
 }  // namespace gpt2

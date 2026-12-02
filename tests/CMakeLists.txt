@@ -14,10 +14,22 @@ target_compile_definitions(gpt2_test_ops_host PRIVATE
   GPT2_OPS_FIXTURE="${CMAKE_SOURCE_DIR}/tests/fixtures/ops/reference.txt")
 add_test(NAME ops_host COMMAND gpt2_test_ops_host)
 
+add_executable(gpt2_test_forward_host test_forward_host.cpp)
+target_link_libraries(gpt2_test_forward_host PRIVATE gpt2)
+target_compile_definitions(gpt2_test_forward_host PRIVATE
+  GPT2_FORWARD_FIXTURE="${CMAKE_SOURCE_DIR}/tests/fixtures/forward/synthetic.txt")
+add_test(NAME forward_host COMMAND gpt2_test_forward_host)
+
 add_executable(gpt2_test_weights_full test_weights_full.cpp)
 target_link_libraries(gpt2_test_weights_full PRIVATE gpt2)
 add_test(NAME weights_full COMMAND gpt2_test_weights_full)
 set_tests_properties(weights_full PROPERTIES DISABLED TRUE LABELS full)
+
+add_executable(gpt2_test_forward_full test_forward_full.cpp)
+target_link_libraries(gpt2_test_forward_full PRIVATE gpt2)
+add_test(NAME forward_full COMMAND gpt2_test_forward_full --weights ${CMAKE_SOURCE_DIR}/weights/gpt2
+  --reference ${CMAKE_SOURCE_DIR}/tests/fixtures/forward/pretrained.bin --device cpu)
+set_tests_properties(forward_full PROPERTIES DISABLED TRUE LABELS full)
 
 if(GPT2_ENABLE_CUDA)
   add_executable(gpt2_smoke smoke_main.cpp ${CMAKE_SOURCE_DIR}/kernels/smoke.cu)
@@ -32,6 +44,13 @@ if(GPT2_ENABLE_CUDA)
     GPT2_FIXTURE_DIR="${CMAKE_SOURCE_DIR}/tests/fixtures/tiny")
   add_test(NAME weights_cuda COMMAND gpt2_test_weights_cuda)
   set_tests_properties(weights_cuda PROPERTIES LABELS gpu)
+
+  add_executable(gpt2_test_forward_cuda test_forward_cuda.cpp)
+  target_link_libraries(gpt2_test_forward_cuda PRIVATE gpt2)
+  target_compile_definitions(gpt2_test_forward_cuda PRIVATE
+    GPT2_FORWARD_FIXTURE="${CMAKE_SOURCE_DIR}/tests/fixtures/forward/synthetic.txt")
+  add_test(NAME forward_cuda COMMAND gpt2_test_forward_cuda)
+  set_tests_properties(forward_cuda PROPERTIES LABELS gpu)
 
   add_executable(gpt2_test_ops_cuda test_ops_cuda.cpp)
   target_link_libraries(gpt2_test_ops_cuda PRIVATE gpt2)

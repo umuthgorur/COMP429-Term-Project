@@ -9,6 +9,7 @@ namespace gpt2 {
 class ParallelContext;
 class Tensor;
 class KVCache;
+class ForwardWorkspace;
 
 // Pre-norm GPT-2 block:
 //   x = x + Attention(LayerNorm(x))
@@ -28,10 +29,11 @@ class TransformerBlock {
   // Replaces this block's parameters. The previous tensors are freed.
   void set_weights(TransformerBlockWeights weights);
 
-  // x and y are [batch, seq, hidden]. y is the block output, residual included,
-  // once Phase 3 is implemented.
-  void forward(const ParallelContext& parallel, const Tensor& x, KVCache* cache,
-               Tensor& y) const;
+  // x and y are [batch, seq, hidden]. y is the block output, residual included.
+  // y may alias x. A non-null cache throws phase 4. Tensor-parallel size other
+  // than 1 throws phase 6.
+  void forward(const ParallelContext& parallel, const Tensor& x, KVCache* cache, Tensor& y,
+               ForwardWorkspace& workspace) const;
 
  private:
   ModelConfig config_;

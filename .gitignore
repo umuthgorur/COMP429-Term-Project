@@ -38,6 +38,7 @@ huggingface/
 # Model weights and checkpoints (exported in Phase 1, never committed)
 weights/*
 !weights/.gitkeep
+tests/fixtures/forward/pretrained.bin
 *.safetensors
 *.pt
 *.pth

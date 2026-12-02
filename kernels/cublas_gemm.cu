@@ -88,5 +88,20 @@ void gemm_cuda(void* handle, int m, int n, int k, const float* a, Transpose tran
                "cublasSgemm");
 }
 
+void gemm_strided_batched_cuda(void* handle, int batch, int m, int n, int k, const float* a,
+                               Transpose trans_a, long long stride_a, const float* b,
+                               Transpose trans_b, long long stride_b, float* c, long long stride_c,
+                               float alpha, float beta, void* stream) {
+  cublas_set_stream(handle, stream);
+  const cublasOperation_t op_b = trans_b == Transpose::Yes ? CUBLAS_OP_T : CUBLAS_OP_N;
+  const cublasOperation_t op_a = trans_a == Transpose::Yes ? CUBLAS_OP_T : CUBLAS_OP_N;
+  const int leading_b = trans_b == Transpose::Yes ? k : n;
+  const int leading_a = trans_a == Transpose::Yes ? m : k;
+  check_cublas(cublasSgemmStridedBatched(static_cast<cublasHandle_t>(handle), op_b, op_a, n, m, k,
+                                         &alpha, b, leading_b, stride_b, a, leading_a, stride_a,
+                                         &beta, c, n, stride_c, batch),
+               "cublasSgemmStridedBatched");
+}
+
 }  // namespace detail
 }  // namespace gpt2
