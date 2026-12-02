@@ -99,7 +99,7 @@ cuBLAS computes in column-major order. A row-major buffer of shape `[rows, cols]
 cublasSgemm(handle, T, N, out, tokens, in, &alpha, W, in, X, in, &beta, Y, out)
 ```
 
-`W` row-major `[out, in]` viewed as column-major with leading dimension `in`, then transposed, is `W` as `[out, in]`. `X` row-major `[tokens, in]` viewed as column-major is `X^T`. The product is `(X W^T)^T`, which occupies the same memory as row-major `Y`. A zero `k` writes `beta * C` and does not read A or B.
+`W` row-major `[out, in]` viewed as column-major with leading dimension `in`, then transposed, is `W` as `[out, in]`. `X` row-major `[tokens, in]` viewed as column-major is `X^T`. The product is `(X W^T)^T`, which occupies the same memory as row-major `Y`. `beta == 0` does not read `C`. A zero `k` with a nonzero beta writes `beta * C` and does not read A or B.
 
 Square or symmetric matrices hide a swapped transpose. The host test uses a 2×3 times 4×3 weight whose rows are not permutations of each other, and a 2×2 product with an explicit transpose on A.
 

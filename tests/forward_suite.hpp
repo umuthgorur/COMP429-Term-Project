@@ -16,6 +16,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -49,6 +50,10 @@ struct ErrorStats {
 void observe(ErrorStats& stats, float got, float expected) {
   if (!std::isfinite(got) || !std::isfinite(expected)) {
     stats.finite = false;
+    // std::max(0, NaN) stays 0, which would hide the bad value behind max_abs 0.
+    stats.max_abs = std::numeric_limits<double>::infinity();
+    stats.max_rel = std::numeric_limits<double>::infinity();
+    return;
   }
   const double absolute = std::fabs(static_cast<double>(got) - static_cast<double>(expected));
   const double denom = std::max(1.0, std::fabs(static_cast<double>(expected)));
@@ -284,6 +289,30 @@ void test_layout(const Fixture& fixture, gpt2::Device device) {
                     2, 3, 2, 4, device);
   compare("layout_roundtrip", to_host(merged), input, 0.0, 0.0);
 
+  std::vector<float> rows(2 * 4 * 3);
+  for (int b = 0; b < 2; ++b) {
+    for (int s = 0; s < 4; ++s) {
+      for (int h = 0; h < 3; ++h) {
+        rows[static_cast<std::size_t>((b * 4 + s) * 3 + h)] =
+            static_cast<float>(b * 100 + s * 10 + h);
+      }
+    }
+  }
+  gpt2::Tensor gathered_src = fp32_tensor(rows, gpt2::Shape{2, 4, 3}, device);
+  gpt2::Tensor gathered(gpt2::Shape{2, 3}, gpt2::DType::FP32, device);
+  const int gather_tokens[] = {0, 2, 3};
+  for (int token : gather_tokens) {
+    gpt2::gather_token(static_cast<const float*>(gathered_src.data()),
+                       static_cast<float*>(gathered.data()), 2, 4, 3, token, device);
+    const std::vector<float> got = to_host(gathered);
+    for (int b = 0; b < 2; ++b) {
+      for (int h = 0; h < 3; ++h) {
+        CHECK(got[static_cast<std::size_t>(b * 3 + h)] ==
+              static_cast<float>(b * 100 + token * 10 + h));
+      }
+    }
+  }
+
   std::vector<float> distinct(2 * 3 * 2 * 4);
   for (int b = 0; b < 2; ++b) {
     for (int s = 0; s < 3; ++s) {
@@ -509,7 +538,11 @@ void test_model_cases(gpt2::GPT2Model& model, const Fixture& fixture, gpt2::Devi
     model.forward(parallel, ids, request, nullptr, last);
     const std::vector<float> full = to_host(logits);
     const std::vector<float> tail(full.end() - config.vocab_size, full.end());
-    compare("last_token", to_host(last), tail, 0.0, 0.0);
+    // The full-sequence LM head has M = B*S. The last-token call has M = B.
+    // CPU loops match exactly. cuBLAS may pick a different kernel, which moved
+    // the synthetic logits by 2.98e-8 on the T4. 1e-6 accepts that rounding
+    // and stays well inside the 1e-4 reference tolerance.
+    compare("last_token", to_host(last), tail, 1e-6, 1e-6);
   }
   if (wide != nullptr) {
     gpt2::Tensor both(gpt2::Shape{wide->batch, wide->seq}, gpt2::DType::INT32, gpt2::Device::CPU);
@@ -535,6 +568,23 @@ void test_model_cases(gpt2::GPT2Model& model, const Fixture& fixture, gpt2::Devi
               std::vector<float>(joined.begin() + static_cast<std::ptrdiff_t>(row * row_count),
                                  joined.begin() + static_cast<std::ptrdiff_t>((row + 1) * row_count)),
               0.0, 0.0);
+    }
+    gpt2::Tensor last_rows(gpt2::Shape{wide->batch, config.vocab_size}, gpt2::DType::FP32, device);
+    request.last_token_only = true;
+    model.forward(parallel, both, request, nullptr, last_rows);
+    const std::vector<float> last_host = to_host(last_rows);
+    const std::size_t row_count = static_cast<std::size_t>(wide->seq * config.vocab_size);
+    for (int row = 0; row < wide->batch; ++row) {
+      const std::size_t last_token =
+          static_cast<std::size_t>(row * row_count + (wide->seq - 1) * config.vocab_size);
+      compare("last_token_batch_" + std::to_string(row),
+              std::vector<float>(last_host.begin() + static_cast<std::ptrdiff_t>(row * config.vocab_size),
+                                 last_host.begin() +
+                                     static_cast<std::ptrdiff_t>((row + 1) * config.vocab_size)),
+              std::vector<float>(joined.begin() + static_cast<std::ptrdiff_t>(last_token),
+                                 joined.begin() +
+                                     static_cast<std::ptrdiff_t>(last_token + config.vocab_size)),
+              1e-6, 1e-6);
     }
   }
 }

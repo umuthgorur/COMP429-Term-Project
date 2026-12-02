@@ -226,6 +226,9 @@ float at(const float* matrix, Transpose trans, int row, int col, int logical_row
 
 void gemm_cpu(int m, int n, int k, const float* a, Transpose trans_a, const float* b,
               Transpose trans_b, float* c, float alpha, float beta) {
+  // beta == 0 must not read C. 0 * NaN is NaN, and a fresh allocation can
+  // contain either zeros or leftover bits.
+  const bool accumulate = beta != 0.f;
   for (int i = 0; i < m; ++i) {
     for (int j = 0; j < n; ++j) {
       double sum = 0.0;
@@ -234,8 +237,13 @@ void gemm_cpu(int m, int n, int k, const float* a, Transpose trans_a, const floa
                static_cast<double>(at(b, trans_b, t, j, k, n));
       }
       const std::int64_t index = static_cast<std::int64_t>(i) * n + j;
-      c[index] = static_cast<float>(static_cast<double>(alpha) * sum +
-                                    static_cast<double>(beta) * static_cast<double>(c[index]));
+      const double product = static_cast<double>(alpha) * sum;
+      if (!accumulate) {
+        c[index] = static_cast<float>(product);
+      } else {
+        c[index] = static_cast<float>(product + static_cast<double>(beta) *
+                                                    static_cast<double>(c[index]));
+      }
     }
   }
 }

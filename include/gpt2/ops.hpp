@@ -112,7 +112,8 @@ class CublasHandle {
 // trans Yes: A is [k, m], B is [n, k]
 // C is [m, n]
 // On CUDA, handle must be non-null. On CPU, handle is ignored.
-// A zero m or n returns. A zero k writes beta * C.
+// A zero m or n returns. beta == 0 does not read C, including when k is 0.
+// A zero k with a nonzero beta writes beta * C and does not read A or B.
 void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const float* a, Transpose trans_a,
           const float* b, Transpose trans_b, float* c, float alpha, float beta, Device device,
           CublasHandle* handle, void* stream = nullptr);

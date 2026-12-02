@@ -476,6 +476,91 @@ void test_sampling() {
   CHECK(gpt2::sample_uniform(1, 0, 0) != gpt2::sample_uniform(1, 0, 1));
 }
 
+void expect_finite_equal(const float* got, const float* expected, int count) {
+  for (int index = 0; index < count; ++index) {
+    CHECK(std::isfinite(got[index]));
+    CHECK(got[index] == expected[index]);
+  }
+}
+
+void test_gemm_ignores_output_when_beta_is_zero() {
+  const float a[] = {1.f, 2.f, 3.f, 4.f};
+  const float b[] = {5.f, 6.f, 7.f, 8.f};
+  const float product[] = {19.f, 22.f, 43.f, 50.f};
+  float nan_out[] = {std::nanf(""), std::nanf(""), std::nanf(""), std::nanf("")};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::No, b, gpt2::Transpose::No, nan_out, 1.f, 0.f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(nan_out, product, 4);
+
+  float stale[] = {123.f, -9.f, 4.f, 8.f};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::No, b, gpt2::Transpose::No, stale, 1.f, 0.f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(stale, product, 4);
+
+  float accumulated[] = {1.f, 2.f, 3.f, 4.f};
+  const float plus[] = {20.f, 24.f, 46.f, 54.f};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::No, b, gpt2::Transpose::No, accumulated, 1.f, 1.f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(accumulated, plus, 4);
+
+  float scaled[] = {10.f, 10.f, 10.f, 10.f};
+  const float mixed[] = {43.f, 49.f, 91.f, 105.f};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::No, b, gpt2::Transpose::No, scaled, 2.f, 0.5f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(scaled, mixed, 4);
+
+  const float trans_a[] = {26.f, 30.f, 38.f, 44.f};
+  float trans_out[] = {std::nanf(""), std::nanf(""), std::nanf(""), std::nanf("")};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::Yes, b, gpt2::Transpose::No, trans_out, 1.f, 0.f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(trans_out, trans_a, 4);
+
+  const float trans_b[] = {17.f, 23.f, 39.f, 53.f};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::No, b, gpt2::Transpose::Yes, trans_out, 1.f, 0.f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(trans_out, trans_b, 4);
+
+  const float trans_both[] = {23.f, 31.f, 34.f, 46.f};
+  gpt2::gemm(2, 2, 2, a, gpt2::Transpose::Yes, b, gpt2::Transpose::Yes, trans_out, 1.f, 0.f,
+             gpt2::Device::CPU, nullptr);
+  expect_finite_equal(trans_out, trans_both, 4);
+
+  float empty[2] = {std::nanf(""), std::nanf("")};
+  gpt2::gemm(1, 2, 0, nullptr, gpt2::Transpose::No, nullptr, gpt2::Transpose::No, empty, 1.f, 0.f,
+             gpt2::Device::CPU, nullptr);
+  CHECK(empty[0] == 0.f);
+  CHECK(empty[1] == 0.f);
+  empty[0] = 3.f;
+  empty[1] = -4.f;
+  gpt2::gemm(1, 2, 0, nullptr, gpt2::Transpose::No, nullptr, gpt2::Transpose::No, empty, 0.f, 2.f,
+             gpt2::Device::CPU, nullptr);
+  CHECK(empty[0] == 6.f);
+  CHECK(empty[1] == -8.f);
+
+  float batch_a[8];
+  float batch_b[8];
+  float batch_c[12];
+  for (int index = 0; index < 8; ++index) {
+    batch_a[index] = a[index % 4] + static_cast<float>(index / 4);
+    batch_b[index] = b[index % 4];
+  }
+  for (float& value : batch_c) {
+    value = std::nanf("");
+  }
+  const float padding = 7.f;
+  batch_c[4] = padding;
+  batch_c[5] = padding;
+  gpt2::gemm_strided_batched(2, 2, 2, 2, batch_a, gpt2::Transpose::No, 4, batch_b,
+                            gpt2::Transpose::No, 4, batch_c, 6, 1.f, 0.f, gpt2::Device::CPU,
+                            nullptr);
+  const float first[] = {19.f, 22.f, 43.f, 50.f};
+  const float second[] = {31.f, 36.f, 55.f, 64.f};
+  expect_finite_equal(batch_c, first, 4);
+  CHECK(batch_c[4] == padding);
+  CHECK(batch_c[5] == padding);
+  expect_finite_equal(batch_c + 6, second, 4);
+}
+
 void test_elementwise_and_gemm() {
   const float input[] = {1.f, 2.f, 3.f, 4.f};
   const float bias[] = {0.5f, -1.f};
@@ -516,6 +601,7 @@ void test_elementwise_and_gemm() {
   CHECK(c[1] == 1.f * 6.f + 3.f * 8.f);
   CHECK(c[2] == 2.f * 5.f + 4.f * 7.f);
   CHECK(c[3] == 2.f * 6.f + 4.f * 8.f);
+  test_gemm_ignores_output_when_beta_is_zero();
 
   std::vector<float> hidden(2 * 768);
   std::vector<float> projection(3072 * 768);

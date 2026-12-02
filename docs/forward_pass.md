@@ -104,6 +104,8 @@ The same script can read `weights/gpt2` and write `tests/fixtures/forward/pretra
 
 Synthetic comparisons use absolute tolerance `1e-4` and relative tolerance `1e-4`. Relative error divides by `max(|expected|, 1)`. The largest local CPU error against PyTorch was `6.11e-5` absolute, on the attention output.
 
+Last-token logits are a separate GEMM with `M = B`, while the full sequence uses `M = B * S`. Those calls match bitwise on the CPU reference loop. On the T4, cuBLAS changed the last row by `2.98e-8`. The comparison between those two results uses absolute and relative tolerance `1e-6`. The PyTorch and Hugging Face tolerances are unchanged. The gather itself is still checked for exact equality.
+
 The pretrained comparison uses:
 
 | Limit | Value |
