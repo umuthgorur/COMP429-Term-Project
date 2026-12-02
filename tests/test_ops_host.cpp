@@ -160,10 +160,11 @@ void test_embedding() {
   }
 
   const std::int32_t repeated[] = {2, 2};
-  float decoded[2] = {};
+  float decoded[2] = {9.f, 9.f};
+  // Position 4 is past max_positions 3, so the valid token is not added either.
   gpt2::embedding(repeated, nullptr, 4, wte, wpe, decoded, 1, 1, 2, 3, 3, gpt2::Device::CPU);
-  CHECK(decoded[0] == -3.f);
-  CHECK(decoded[1] == 0.25f);
+  CHECK(decoded[0] == 0.f);
+  CHECK(decoded[1] == 0.f);
   float with_position[2] = {};
   const float wpe_long[] = {0, 0, 0, 0, 0, 0, 0, 0, 0.5f, -0.5f};
   gpt2::embedding(repeated, nullptr, 4, wte, wpe_long, with_position, 1, 1, 2, 3, 5,
@@ -184,6 +185,69 @@ void test_embedding() {
     rejected = true;
   }
   CHECK(rejected);
+}
+
+void expect_row(const float* output, int row, int hidden, float first, float second) {
+  CHECK(output[row * hidden] == first);
+  CHECK(output[row * hidden + 1] == second);
+}
+
+void expect_zero_row(const float* output, int row, int hidden) {
+  for (int h = 0; h < hidden; ++h) {
+    CHECK(output[row * hidden + h] == 0.f);
+  }
+}
+
+void test_embedding_invalid_ids() {
+  const int hidden = 2;
+  const float wte[] = {1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
+  const float wpe[] = {0.25f, -0.5f, 1.f, 0.f, -2.f, 3.f};
+  const std::int32_t tokens[] = {1, 0};
+  const std::int32_t positions[] = {0, 2};
+  float valid[4] = {};
+  gpt2::embedding(tokens, positions, 99, wte, wpe, valid, 1, 2, hidden, 3, 3, gpt2::Device::CPU);
+  expect_row(valid, 0, hidden, 3.25f, 3.5f);
+  expect_row(valid, 1, hidden, -1.f, 5.f);
+
+  float offset_out[4] = {};
+  const std::int32_t offset_tokens[] = {1, 0};
+  gpt2::embedding(offset_tokens, nullptr, 0, wte, wpe, offset_out, 1, 2, hidden, 3, 3,
+                  gpt2::Device::CPU);
+  expect_row(offset_out, 0, hidden, 3.25f, 3.5f);
+  expect_row(offset_out, 1, hidden, 2.f, 2.f);
+
+  float shifted[4] = {7.f, 7.f, 7.f, 7.f};
+  gpt2::embedding(offset_tokens, nullptr, 2, wte, wpe, shifted, 1, 2, hidden, 3, 3,
+                  gpt2::Device::CPU);
+  expect_row(shifted, 0, hidden, 1.f, 7.f);
+  expect_zero_row(shifted, 1, hidden);
+
+  const std::int32_t mixed_tokens[] = {0, -1, 1, 3, 1, 0};
+  const std::int32_t mixed_positions[] = {1, 0, -5, 2, 3, 0};
+  float mixed[12];
+  for (float& value : mixed) {
+    value = 8.f;
+  }
+  gpt2::embedding(mixed_tokens, mixed_positions, 0, wte, wpe, mixed, 2, 3, hidden, 3, 3,
+                  gpt2::Device::CPU);
+  expect_row(mixed, 0, hidden, 2.f, 2.f);
+  expect_zero_row(mixed, 1, hidden);
+  expect_zero_row(mixed, 2, hidden);
+  expect_zero_row(mixed, 3, hidden);
+  expect_zero_row(mixed, 4, hidden);
+  expect_row(mixed, 5, hidden, 1.25f, 1.5f);
+
+  const std::int32_t edge_tokens[] = {-1, 3, 9, 0, 1};
+  const std::int32_t edge_positions[] = {0, 0, 1, -1, 3};
+  float edges[10];
+  for (float& value : edges) {
+    value = 4.f;
+  }
+  gpt2::embedding(edge_tokens, edge_positions, 0, wte, wpe, edges, 1, 5, hidden, 3, 3,
+                  gpt2::Device::CPU);
+  for (int row = 0; row < 5; ++row) {
+    expect_zero_row(edges, row, hidden);
+  }
 }
 
 void test_layer_norm() {
@@ -592,6 +656,7 @@ void test_invalid() {
 int main() {
   try {
     test_embedding();
+    test_embedding_invalid_ids();
     test_layer_norm();
     test_softmax();
     test_causal();

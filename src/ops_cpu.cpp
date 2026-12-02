@@ -72,12 +72,12 @@ void embedding_cpu(const std::int32_t* token_ids, const std::int32_t* position_i
       const bool token_ok = token >= 0 && token < vocab;
       const bool position_ok = position >= 0 && position < max_positions;
       for (int h = 0; h < hidden; ++h) {
-        const float token_value =
-            token_ok ? token_embeddings[static_cast<std::int64_t>(token) * hidden + h] : 0.f;
-        const float position_value =
-            position_ok ? position_embeddings[static_cast<std::int64_t>(position) * hidden + h]
-                        : 0.f;
-        dst[h] = token_value + position_value;
+        if (!token_ok || !position_ok) {
+          dst[h] = 0.f;
+          continue;
+        }
+        dst[h] = token_embeddings[static_cast<std::int64_t>(token) * hidden + h] +
+                 position_embeddings[static_cast<std::int64_t>(position) * hidden + h];
       }
     }
   }

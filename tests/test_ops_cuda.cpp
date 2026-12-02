@@ -116,7 +116,90 @@ void test_embedding(cudaStream_t stream) {
     observe(stats, gpu[i], cpu[i]);
   }
   report("cuda_embedding", stats, 0.0, 0.0);
-  CHECK(gpu[0] == 0.f);
+  // Token 99 is outside vocab 50. Position 10 is inside max_positions 16.
+  // Either invalid id zeros the whole row, so the position vector is not added.
+  for (int h = 0; h < hidden; ++h) {
+    CHECK(gpu[static_cast<std::size_t>(h)] == 0.f);
+    CHECK(cpu[static_cast<std::size_t>(h)] == 0.f);
+  }
+  const int neighbor = hidden;
+  const float neighbor_expected = wte[static_cast<std::size_t>(1 * hidden)] +
+                                  wpe[static_cast<std::size_t>(11 * hidden)];
+  CHECK(neighbor_expected != 0.f);
+  CHECK(gpu[static_cast<std::size_t>(neighbor)] == neighbor_expected);
+  CHECK(cpu[static_cast<std::size_t>(neighbor)] == neighbor_expected);
+}
+
+void test_embedding_invalid_ids(cudaStream_t stream) {
+  const int batch = 2;
+  const int seq = 3;
+  const int hidden = 2;
+  const int vocab = 3;
+  const int positions = 3;
+  const std::int32_t tokens[] = {0, -1, 1, 3, 1, 0};
+  const std::int32_t position_ids[] = {1, 0, -5, 2, 3, 0};
+  const float wte[] = {1.f, 2.f, 3.f, 4.f, 5.f, 6.f};
+  const float wpe[] = {0.25f, -0.5f, 1.f, 0.f, -2.f, 3.f};
+  const float expected_valid[] = {2.f, 2.f, 1.25f, 1.5f};
+  std::vector<float> cpu(static_cast<std::size_t>(batch * seq * hidden), 8.f);
+  gpt2::embedding(tokens, position_ids, 0, wte, wpe, cpu.data(), batch, seq, hidden, vocab,
+                  positions, gpt2::Device::CPU);
+  gpt2::Tensor token_tensor(gpt2::Shape{batch, seq}, gpt2::DType::INT32, gpt2::Device::CUDA);
+  gpt2::Tensor position_tensor(gpt2::Shape{batch, seq}, gpt2::DType::INT32, gpt2::Device::CUDA);
+  gpt2::Tensor wte_tensor(gpt2::Shape{vocab, hidden}, gpt2::DType::FP32, gpt2::Device::CUDA);
+  gpt2::Tensor wpe_tensor(gpt2::Shape{positions, hidden}, gpt2::DType::FP32, gpt2::Device::CUDA);
+  gpt2::Tensor out_tensor(gpt2::Shape{batch, seq, hidden}, gpt2::DType::FP32, gpt2::Device::CUDA);
+  token_tensor.copy_from_host(tokens, sizeof(tokens));
+  position_tensor.copy_from_host(position_ids, sizeof(position_ids));
+  wte_tensor.copy_from_host(wte, sizeof(wte));
+  wpe_tensor.copy_from_host(wpe, sizeof(wpe));
+  gpt2::embedding(static_cast<const std::int32_t*>(token_tensor.data()),
+                  static_cast<const std::int32_t*>(position_tensor.data()), 0,
+                  static_cast<const float*>(wte_tensor.data()),
+                  static_cast<const float*>(wpe_tensor.data()),
+                  static_cast<float*>(out_tensor.data()), batch, seq, hidden, vocab, positions,
+                  gpt2::Device::CUDA, stream);
+  if (cudaStreamSynchronize(stream) != cudaSuccess) {
+    throw std::runtime_error("embedding invalid-id stream synchronize failed");
+  }
+  const std::vector<float> gpu = device_result<float>(out_tensor);
+  const int zero_rows[] = {1, 2, 3, 4};
+  for (int row : zero_rows) {
+    for (int h = 0; h < hidden; ++h) {
+      const std::size_t index = static_cast<std::size_t>(row * hidden + h);
+      CHECK(cpu[index] == 0.f);
+      CHECK(gpu[index] == 0.f);
+    }
+  }
+  CHECK(gpu[0] == expected_valid[0]);
+  CHECK(gpu[1] == expected_valid[1]);
+  CHECK(gpu[10] == expected_valid[2]);
+  CHECK(gpu[11] == expected_valid[3]);
+  CHECK(cpu[0] == expected_valid[0]);
+  CHECK(cpu[11] == expected_valid[3]);
+
+  const std::int32_t offset_tokens[] = {1, 0};
+  std::vector<float> offset_cpu(4, 7.f);
+  gpt2::embedding(offset_tokens, nullptr, 2, wte, wpe, offset_cpu.data(), 1, 2, hidden, vocab,
+                  positions, gpt2::Device::CPU);
+  gpt2::Tensor offset_token_tensor(gpt2::Shape{1, 2}, gpt2::DType::INT32, gpt2::Device::CUDA);
+  gpt2::Tensor offset_out(gpt2::Shape{1, 2, hidden}, gpt2::DType::FP32, gpt2::Device::CUDA);
+  offset_token_tensor.copy_from_host(offset_tokens, sizeof(offset_tokens));
+  gpt2::embedding(static_cast<const std::int32_t*>(offset_token_tensor.data()), nullptr, 2,
+                  static_cast<const float*>(wte_tensor.data()),
+                  static_cast<const float*>(wpe_tensor.data()),
+                  static_cast<float*>(offset_out.data()), 1, 2, hidden, vocab, positions,
+                  gpt2::Device::CUDA, stream);
+  if (cudaStreamSynchronize(stream) != cudaSuccess) {
+    throw std::runtime_error("embedding offset stream synchronize failed");
+  }
+  const std::vector<float> offset_gpu = device_result<float>(offset_out);
+  CHECK(offset_gpu[0] == 1.f);
+  CHECK(offset_gpu[1] == 7.f);
+  CHECK(offset_gpu[2] == 0.f);
+  CHECK(offset_gpu[3] == 0.f);
+  CHECK(offset_cpu[0] == 1.f);
+  CHECK(offset_cpu[2] == 0.f);
 }
 
 void test_numeric(cudaStream_t stream, gpt2::CublasHandle& handle) {
@@ -355,6 +438,7 @@ int main() {
     Stream stream;
     gpt2::CublasHandle handle;
     test_embedding(stream.get());
+    test_embedding_invalid_ids(stream.get());
     test_numeric(stream.get(), handle);
     test_sampling(stream.get());
   } catch (const std::exception& ex) {

@@ -12,9 +12,10 @@ namespace gpt2 {
 // default stream. Host execution ignores stream. Kernels return without
 // synchronizing; tests synchronize before reading device memory.
 //
-// Index checks for embedding ids happen on the device during the normal call:
-// an out-of-range token or position writes zeros for that row and does not
-// read past the tables. validate_embedding_ids() is the separate host check.
+// Index checks for embedding ids happen on the device during the normal call.
+// If the token id or the position id is out of range, every element of that
+// output row is 0 and neither table is read for that row. A valid id is not
+// added on its own. validate_embedding_ids() is the separate host check.
 // It reads host pointers and throws. Do not pass it device pointers.
 
 enum class Transpose { No, Yes };

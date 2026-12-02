@@ -10,9 +10,8 @@ namespace gpt2 {
 namespace detail {
 
 // Device-only helpers. static keeps the NVCC host stub inside this
-// translation unit; inline lets a TU include the header without using
-// every helper. __forceinline__ is the device call convention.
-#define GPT2_DEVICE_FN static inline __device__ __forceinline__
+// translation unit. __forceinline__ already includes inline on NVCC.
+#define GPT2_DEVICE_FN static __device__ __forceinline__
 
 GPT2_DEVICE_FN float warp_sum(float value) {
   for (int offset = 16; offset > 0; offset >>= 1) {

@@ -6,7 +6,7 @@ Every kernel returns without synchronizing. A test that reads device memory call
 
 Storage is row-major FP32, except token ids, which are INT32. Reductions that feed a normalization accumulate in FP64 inside the block, then store FP32. That is still an FP32 activation; the extra precision is only the sum.
 
-Out-of-range embedding ids are handled on the device: that row writes zeros and does not read past the table. The normal call does not copy ids back to the host. `validate_embedding_ids` is a separate host scan and throws. Do not pass it device pointers.
+Out-of-range embedding ids are handled on the device. If the token id or the position id is out of range, that output row is all zeros and neither table is read for it. The normal call does not copy ids back to the host. `validate_embedding_ids` is a separate host scan and throws. Do not pass it device pointers.
 
 Non-finite softmax inputs are not supported and may produce non-finite output. A causal row with no valid keys is defined: it is all zeros, not NaN.
 
@@ -18,7 +18,7 @@ output[b, s, h] = wte[token_ids[b, s], h] + wpe[position, h]
 
 `position` is `position_ids[b, s]` when that pointer is set. Otherwise it is `position_offset + s`. Prefill uses offset 0. A decode step passes the absolute position as `position_offset` and a sequence length of 1.
 
-Shapes: token ids `[B, S]`, `wte` `[V, H]`, `wpe` `[max_seq, H]`, output `[B, S, H]`.
+Shapes: token ids `[B, S]`, `wte` `[V, H]`, `wpe` `[max_seq, H]`, output `[B, S, H]`. A token outside `[0, V)` or a position outside `[0, max_seq)` makes that `[H]` row exactly zero. The other id is not applied.
 
 The grid is a 1D stride over `B * S * H` with 256 threads. Consecutive threads take consecutive `h`, so a warp loads a contiguous span of one embedding row. The kernel does not alias its output with either table.
 

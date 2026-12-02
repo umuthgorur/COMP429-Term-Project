@@ -23,11 +23,12 @@ __global__ void embedding_kernel(const int* token_ids, const int* position_ids, 
                                                                              static_cast<int>(row % seq);
     const bool token_ok = token >= 0 && token < vocab;
     const bool position_ok = position >= 0 && position < max_positions;
-    const float token_value =
-        token_ok ? token_embeddings[static_cast<std::int64_t>(token) * hidden + h] : 0.f;
-    const float position_value =
-        position_ok ? position_embeddings[static_cast<std::int64_t>(position) * hidden + h] : 0.f;
-    output[linear] = token_value + position_value;
+    if (!token_ok || !position_ok) {
+      output[linear] = 0.f;
+      continue;
+    }
+    output[linear] = token_embeddings[static_cast<std::int64_t>(token) * hidden + h] +
+                     position_embeddings[static_cast<std::int64_t>(position) * hidden + h];
   }
 }
 
