@@ -30,8 +30,8 @@ class TransformerBlock {
   void set_weights(TransformerBlockWeights weights);
 
   // x and y are [batch, seq, hidden]. y is the block output, residual included.
-  // y may alias x. A non-null cache throws phase 4. Tensor-parallel size other
-  // than 1 throws phase 6.
+  // y may alias x. A non-null cache updates that layer's keys and values.
+  // Tensor-parallel size other than 1 throws phase 6.
   void forward(const ParallelContext& parallel, const Tensor& x, KVCache* cache, Tensor& y,
                ForwardWorkspace& workspace) const;
 

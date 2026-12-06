@@ -11,9 +11,9 @@ class ForwardWorkspace;
 struct TransformerBlockWeights;
 
 // One transformer layer's causal self-attention.
-// Phase 3 computes full-sequence attention. A non-null KVCache throws phase 4.
-// Phase 6 keeps only local heads on this rank. Tensor-parallel size other than
-// 1 throws phase 6.
+// A null cache runs full-sequence attention. A cache stores this layer's K and V
+// and attends over the logical prefix. Tensor-parallel size other than 1 throws
+// phase 6. Phase 6 will keep only local heads on this rank.
 class Attention {
  public:
   Attention(const ModelConfig& config, int layer_index);

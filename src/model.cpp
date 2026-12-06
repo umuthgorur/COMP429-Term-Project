@@ -129,9 +129,6 @@ void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids
   if (parallel.tensor_parallel_size() != 1) {
     throw NotImplemented(6, "GPT2Model::forward tensor parallel");
   }
-  if (cache != nullptr) {
-    throw NotImplemented(4, "GPT2Model::forward KVCache");
-  }
   if (config_.gelu != GeluType::TanhApprox) {
     throw std::invalid_argument("forward requires gelu_new (tanh approximation)");
   }
@@ -165,8 +162,27 @@ void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids
     input_ids.copy_to_host(host_tokens.data(), static_cast<std::size_t>(count) * sizeof(std::int32_t));
   }
   const std::int32_t* position_ids = request.position_ids;
-  const std::int32_t offset = position_ids == nullptr ? request.position_offset : 0;
-  if (position_ids == nullptr && request.position_offset < 0) {
+  int cache_length = 0;
+  if (cache != nullptr) {
+    cache->require_compatible(config_, device, static_cast<int>(batch));
+    if (position_ids != nullptr) {
+      throw std::invalid_argument("cached forward does not take explicit position ids");
+    }
+    cache_length = cache->tokens_cached();
+    if (cache_length > 0 && seq != 1) {
+      throw std::invalid_argument("a non-empty KV cache accepts one new token");
+    }
+    if (request.position_offset != 0 && request.position_offset != cache_length) {
+      throw std::invalid_argument("cached position offset must be 0 or the cache length");
+    }
+    if (cache_length > config_.max_seq_len - seq) {
+      throw std::invalid_argument("KV cache capacity exceeded");
+    }
+  }
+  const std::int32_t offset =
+      cache != nullptr ? cache_length
+                       : (position_ids == nullptr ? request.position_offset : 0);
+  if (cache == nullptr && position_ids == nullptr && request.position_offset < 0) {
     throw std::invalid_argument("position offset is negative");
   }
   validate_embedding_ids(host_tokens.data(), position_ids, offset, batch, seq, config_.vocab_size,
@@ -186,47 +202,60 @@ void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids
     throw std::invalid_argument("logits must be FP32 [batch, seq, vocab]");
   }
 
-  workspace_.prepare(config_, batch, seq, device, last_only);
-  workspace_.set_stream(request.stream);
-  const std::int32_t* token_pointer = host_tokens.data();
-  const std::int32_t* position_pointer = position_ids;
-  if (device == Device::CUDA) {
-    workspace_.device_tokens.copy_from_host(host_tokens.data(),
-                                            static_cast<std::size_t>(count) * sizeof(std::int32_t));
-    token_pointer = static_cast<const std::int32_t*>(workspace_.device_tokens.data());
-    if (position_ids != nullptr) {
-      workspace_.device_positions.copy_from_host(
-          position_ids, static_cast<std::size_t>(count) * sizeof(std::int32_t));
-      position_pointer = static_cast<const std::int32_t*>(workspace_.device_positions.data());
+  const std::int64_t score_columns =
+      cache == nullptr ? static_cast<std::int64_t>(-1)
+                       : (seq == 1 ? static_cast<std::int64_t>(config_.max_seq_len) : seq);
+  try {
+    workspace_.prepare(config_, batch, seq, device, last_only, score_columns);
+    workspace_.set_stream(request.stream);
+    const std::int32_t* token_pointer = host_tokens.data();
+    const std::int32_t* position_pointer = position_ids;
+    if (device == Device::CUDA) {
+      workspace_.device_tokens.copy_from_host(
+          host_tokens.data(), static_cast<std::size_t>(count) * sizeof(std::int32_t));
+      token_pointer = static_cast<const std::int32_t*>(workspace_.device_tokens.data());
+      if (position_ids != nullptr) {
+        workspace_.device_positions.copy_from_host(
+            position_ids, static_cast<std::size_t>(count) * sizeof(std::int32_t));
+        position_pointer = static_cast<const std::int32_t*>(workspace_.device_positions.data());
+      }
     }
-  }
 
-  embedding(token_pointer, position_pointer, offset,
-            static_cast<const float*>(token_embedding_.data()),
-            static_cast<const float*>(position_embedding_.data()),
-            static_cast<float*>(workspace_.state.data()), batch, seq, config_.hidden_size,
-            config_.vocab_size, config_.max_seq_len, device, workspace_.stream());
-  for (const TransformerBlock& block : blocks_) {
-    block.forward(parallel, workspace_.state, nullptr, workspace_.state, workspace_);
-  }
-  const std::int64_t tokens = count;
-  layer_norm(static_cast<const float*>(workspace_.state.data()),
-             static_cast<const float*>(final_ln_weight_.data()),
-             static_cast<const float*>(final_ln_bias_.data()),
-             static_cast<float*>(workspace_.norm.data()), tokens, config_.hidden_size,
-             config_.layer_norm_eps, device, workspace_.stream());
+    embedding(token_pointer, position_pointer, offset,
+              static_cast<const float*>(token_embedding_.data()),
+              static_cast<const float*>(position_embedding_.data()),
+              static_cast<float*>(workspace_.state.data()), batch, seq, config_.hidden_size,
+              config_.vocab_size, config_.max_seq_len, device, workspace_.stream());
+    for (const TransformerBlock& block : blocks_) {
+      block.forward(parallel, workspace_.state, cache, workspace_.state, workspace_);
+    }
+    const std::int64_t tokens = count;
+    layer_norm(static_cast<const float*>(workspace_.state.data()),
+               static_cast<const float*>(final_ln_weight_.data()),
+               static_cast<const float*>(final_ln_bias_.data()),
+               static_cast<float*>(workspace_.norm.data()), tokens, config_.hidden_size,
+               config_.layer_norm_eps, device, workspace_.stream());
 
-  const float* hidden = static_cast<const float*>(workspace_.norm.data());
-  std::int64_t rows = tokens;
-  if (last_only) {
-    gather_token(hidden, static_cast<float*>(workspace_.gathered.data()), batch, seq,
-                 config_.hidden_size, seq - 1, device, workspace_.stream());
-    hidden = static_cast<const float*>(workspace_.gathered.data());
-    rows = batch;
+    const float* hidden = static_cast<const float*>(workspace_.norm.data());
+    std::int64_t rows = tokens;
+    if (last_only) {
+      gather_token(hidden, static_cast<float*>(workspace_.gathered.data()), batch, seq,
+                   config_.hidden_size, seq - 1, device, workspace_.stream());
+      hidden = static_cast<const float*>(workspace_.gathered.data());
+      rows = batch;
+    }
+    linear(rows, config_.hidden_size, config_.vocab_size, hidden,
+           static_cast<const float*>(token_embedding_.data()), static_cast<float*>(logits.data()),
+           1.f, 0.f, device, workspace_.handle(), workspace_.stream());
+    if (cache != nullptr) {
+      cache->commit(cache_length + static_cast<int>(seq));
+    }
+  } catch (...) {
+    if (cache != nullptr) {
+      cache->invalidate();
+    }
+    throw;
   }
-  linear(rows, config_.hidden_size, config_.vocab_size, hidden,
-         static_cast<const float*>(token_embedding_.data()), static_cast<float*>(logits.data()),
-         1.f, 0.f, device, workspace_.handle(), workspace_.stream());
 }
 
 }  // namespace gpt2

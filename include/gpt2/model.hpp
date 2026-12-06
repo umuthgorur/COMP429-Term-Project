@@ -41,9 +41,10 @@ class GPT2Model {
   // Host ids are validated before any copy to CUDA. Device ids are copied back
   // and validated before the embedding kernel runs.
   // logits: [batch, seq, vocab] FP32 on the weight device, raw scores, no softmax.
-  // cache must be null. A cache throws phase 4. Tensor-parallel size other than
+  // cache null runs the uncached full sequence. A cache runs prefill when it is
+  // empty and one-token decode when it is not. Tensor-parallel size other than
   // 1 throws phase 6.
-  // Uses position ids 0 .. seq-1. Logits are the full sequence.
+  // Uses position ids 0 .. seq-1 when cache is null. Logits are the full sequence.
   void forward(const ParallelContext& parallel, const Tensor& input_ids, KVCache* cache,
                Tensor& logits) const;
 

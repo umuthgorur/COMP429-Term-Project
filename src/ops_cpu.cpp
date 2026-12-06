@@ -130,13 +130,13 @@ void softmax_cpu(const float* input, float* output, int rows, int width) {
 
 void causal_softmax_cpu(const float* scores, float* output, int batch, int heads, int query_len,
                         int key_len, std::int32_t query_offset, std::int32_t key_offset,
-                        float scale) {
+                        float scale, int row_stride) {
   const int rows = batch * heads * query_len;
   for (int row = 0; row < rows; ++row) {
     const int query = row % query_len;
     const std::int32_t query_position = query_offset + query;
-    const float* src = scores + static_cast<std::int64_t>(row) * key_len;
-    float* dst = output + static_cast<std::int64_t>(row) * key_len;
+    const float* src = scores + static_cast<std::int64_t>(row) * row_stride;
+    float* dst = output + static_cast<std::int64_t>(row) * row_stride;
     bool any = false;
     double max_value = 0.0;
     for (int key = 0; key < key_len; ++key) {
@@ -366,7 +366,8 @@ void softmax(const float* input, float* output, std::int64_t rows, std::int64_t 
 
 void causal_softmax(const float* scores, float* output, std::int64_t batch, std::int64_t heads,
                     std::int64_t query_len, std::int64_t key_len, std::int32_t query_offset,
-                    std::int32_t key_offset, float scale, Device device, void* stream) {
+                    std::int32_t key_offset, float scale, Device device, void* stream,
+                    std::int64_t row_stride) {
   require_cpu_or_cuda(device);
   const int batch_i = as_int(batch, "batch");
   const int heads_i = as_int(heads, "heads");
@@ -375,20 +376,27 @@ void causal_softmax(const float* scores, float* output, std::int64_t batch, std:
   require_finite(scale, "scale");
   check_offset(query_offset, query_len, "query_offset");
   check_offset(key_offset, key_len, "key_offset");
+  int stride_i = key_i;
+  if (row_stride != 0) {
+    stride_i = as_int(row_stride, "row_stride");
+    if (stride_i < key_i) {
+      ops_error("causal softmax row stride is smaller than key_len");
+    }
+  }
   if (batch_i == 0 || heads_i == 0 || query_i == 0 || key_i == 0) {
     return;
   }
   const std::int64_t rows = checked_mul(checked_mul(batch, heads), query_len);
-  const std::int64_t count = checked_mul(rows, key_len);
+  const std::int64_t count = checked_mul(rows, stride_i);
   require_pointer(scores, count, "scores");
   require_pointer(output, count, "output");
   if (device == Device::CPU) {
     causal_softmax_cpu(scores, output, batch_i, heads_i, query_i, key_i, query_offset, key_offset,
-                       scale);
+                       scale, stride_i);
     return;
   }
   detail::causal_softmax_cuda(scores, output, batch_i, heads_i, query_i, key_i, query_offset,
-                              key_offset, scale, stream);
+                              key_offset, scale, stride_i, stream);
 }
 
 float attention_scale(int head_dim) {
@@ -711,6 +719,43 @@ void gather_token(const float* src, float* dst, std::int64_t batch, std::int64_t
     return;
   }
   detail::gather_token_cuda(src, dst, batch_i, seq_i, hidden_i, token_i, stream);
+}
+
+void write_cached_heads(const float* src, float* dst, std::int64_t batch, std::int64_t heads,
+                        std::int64_t query_len, std::int64_t capacity, std::int64_t head_dim,
+                        std::int64_t position, Device device, void* stream) {
+  require_cpu_or_cuda(device);
+  const int batch_i = as_int(batch, "batch");
+  const int heads_i = as_int(heads, "heads");
+  const int query_i = as_int(query_len, "query_len");
+  const int capacity_i = as_int(capacity, "capacity");
+  const int dim_i = as_int(head_dim, "head_dim");
+  const int position_i = as_int(position, "position");
+  if (batch_i == 0 || heads_i == 0 || query_i == 0 || dim_i == 0) {
+    return;
+  }
+  if (capacity_i <= 0 || position_i < 0 || position_i > capacity_i - query_i) {
+    ops_error("KV cache write is outside the allocated capacity");
+  }
+  require_pointer(src, checked_mul(checked_mul(batch, heads), checked_mul(query_len, head_dim)),
+                  "src");
+  require_pointer(dst, checked_mul(checked_mul(batch, heads), checked_mul(capacity, head_dim)),
+                  "dst");
+  if (device == Device::CPU) {
+    for (int b = 0; b < batch_i; ++b) {
+      for (int h = 0; h < heads_i; ++h) {
+        const std::int64_t head_index = static_cast<std::int64_t>(b) * heads_i + h;
+        const float* from = src + head_index * query_i * dim_i;
+        float* to = dst + (head_index * capacity_i + position_i) * dim_i;
+        for (int element = 0; element < query_i * dim_i; ++element) {
+          to[element] = from[element];
+        }
+      }
+    }
+    return;
+  }
+  detail::write_cached_heads_cuda(src, dst, batch_i, heads_i, query_i, capacity_i, dim_i,
+                                  position_i, stream);
 }
 
 }  // namespace gpt2

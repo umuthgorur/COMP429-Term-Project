@@ -46,6 +46,68 @@ void project(const Tensor& x, const Tensor& weight, const Tensor* bias, Tensor& 
   }
 }
 
+void attend_cached(const Tensor& x, const TransformerBlockWeights& weights, KVCache& cache,
+                   Tensor& y, ForwardWorkspace& workspace, const Tensor* q_bias,
+                   const Tensor* k_bias, const Tensor* v_bias, const Tensor* proj_bias,
+                   int layer, std::int64_t batch, std::int64_t seq, std::int64_t hidden,
+                   std::int64_t heads, std::int64_t head_dim) {
+  if (cache.tokens_cached() < 0 || !cache.allocated()) {
+    throw std::invalid_argument("KV cache is not ready");
+  }
+  if (cache.layout().batch_size != batch || cache.layout().num_local_heads != heads ||
+      cache.layout().head_dim != head_dim) {
+    throw std::invalid_argument("KV cache layout does not match attention");
+  }
+  const int cached = cache.tokens_cached();
+  if (cached > 0 && seq != 1) {
+    throw std::invalid_argument("a non-empty KV cache accepts one new token");
+  }
+  const std::int64_t key_len = static_cast<std::int64_t>(cached) + seq;
+  const std::int64_t capacity = cache.layout().max_seq_len;
+  if (key_len > capacity) {
+    throw std::invalid_argument("KV cache capacity exceeded");
+  }
+  if (workspace.score_columns() < key_len) {
+    throw std::invalid_argument("attention scores are narrower than the cache length");
+  }
+  const Device device = x.device();
+  const std::int64_t tokens = batch * seq;
+  project(x, weights.q_weight, q_bias, workspace.q, tokens, hidden, hidden, workspace);
+  project(x, weights.k_weight, k_bias, workspace.k, tokens, hidden, hidden, workspace);
+  project(x, weights.v_weight, v_bias, workspace.v, tokens, hidden, hidden, workspace);
+  split_heads(read_float(workspace.q), write_float(workspace.q_heads), batch, seq, heads, head_dim,
+              device, workspace.stream());
+  split_heads(read_float(workspace.k), write_float(workspace.k_heads), batch, seq, heads, head_dim,
+              device, workspace.stream());
+  split_heads(read_float(workspace.v), write_float(workspace.v_heads), batch, seq, heads, head_dim,
+              device, workspace.stream());
+  write_cached_heads(read_float(workspace.k_heads), cache.k_layer(layer), batch, heads, seq,
+                     capacity, head_dim, cached, device, workspace.stream());
+  write_cached_heads(read_float(workspace.v_heads), cache.v_layer(layer), batch, heads, seq,
+                     capacity, head_dim, cached, device, workspace.stream());
+
+  const std::int64_t groups = batch * heads;
+  const std::int64_t query_stride = seq * head_dim;
+  const std::int64_t cache_stride = capacity * head_dim;
+  const std::int64_t score_columns = workspace.score_columns();
+  const std::int64_t score_stride = seq * score_columns;
+  gemm_strided_batched(groups, seq, key_len, head_dim, read_float(workspace.q_heads),
+                       Transpose::No, query_stride, cache.k_layer(layer), Transpose::Yes,
+                       cache_stride, write_float(workspace.scores), score_stride, 1.f, 0.f, device,
+                       workspace.handle(), workspace.stream());
+  causal_softmax(read_float(workspace.scores), write_float(workspace.scores), batch, heads, seq,
+                 key_len, cached, 0, attention_scale(static_cast<int>(head_dim)), device,
+                 workspace.stream(), score_columns);
+  gemm_strided_batched(groups, seq, head_dim, key_len, read_float(workspace.scores), Transpose::No,
+                       score_stride, cache.v_layer(layer), Transpose::No, cache_stride,
+                       write_float(workspace.context), query_stride, 1.f, 0.f, device,
+                       workspace.handle(), workspace.stream());
+  merge_heads(read_float(workspace.context), write_float(workspace.merged), batch, seq, heads,
+              head_dim, device, workspace.stream());
+  project(workspace.merged, weights.attn_proj_weight, proj_bias, y, tokens, hidden, hidden,
+          workspace);
+}
+
 }  // namespace
 
 Attention::Attention(const ModelConfig& config, int layer_index)
@@ -60,9 +122,6 @@ void Attention::forward(const ParallelContext& parallel, const Tensor& x,
                         ForwardWorkspace& workspace) const {
   if (parallel.tensor_parallel_size() != 1) {
     throw NotImplemented(6, "Attention::forward tensor parallel");
-  }
-  if (cache != nullptr) {
-    throw NotImplemented(4, "Attention::forward KVCache");
   }
   const Device device = x.device();
   const std::int64_t batch = x.shape().rank() == 3 ? x.shape()[0] : 0;
@@ -92,6 +151,11 @@ void Attention::forward(const ParallelContext& parallel, const Tensor& x,
   }
   if (workspace.device() != device || workspace.batch() != batch || workspace.seq() != seq) {
     throw std::invalid_argument("attention workspace does not match the activation");
+  }
+  if (cache != nullptr) {
+    attend_cached(x, weights, *cache, y, workspace, q_bias, k_bias, v_bias, proj_bias,
+                  layer_index_, batch, seq, hidden, heads, head_dim);
+    return;
   }
 
   const std::int64_t tokens = batch * seq;

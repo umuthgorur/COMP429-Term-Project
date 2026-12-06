@@ -14,6 +14,16 @@ target_compile_definitions(gpt2_test_ops_host PRIVATE
   GPT2_OPS_FIXTURE="${CMAKE_SOURCE_DIR}/tests/fixtures/ops/reference.txt")
 add_test(NAME ops_host COMMAND gpt2_test_ops_host)
 
+add_executable(gpt2_test_kv_cache_host test_kv_cache_host.cpp)
+target_link_libraries(gpt2_test_kv_cache_host PRIVATE gpt2)
+target_include_directories(gpt2_test_kv_cache_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME kv_cache_host COMMAND gpt2_test_kv_cache_host)
+
+add_executable(gpt2_test_generation_host test_generation_host.cpp)
+target_link_libraries(gpt2_test_generation_host PRIVATE gpt2)
+target_include_directories(gpt2_test_generation_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME generation_host COMMAND gpt2_test_generation_host)
+
 add_executable(gpt2_test_forward_host test_forward_host.cpp)
 target_link_libraries(gpt2_test_forward_host PRIVATE gpt2)
 target_compile_definitions(gpt2_test_forward_host PRIVATE
@@ -30,6 +40,11 @@ target_link_libraries(gpt2_test_forward_full PRIVATE gpt2)
 add_test(NAME forward_full COMMAND gpt2_test_forward_full --weights ${CMAKE_SOURCE_DIR}/weights/gpt2
   --reference ${CMAKE_SOURCE_DIR}/tests/fixtures/forward/pretrained.bin --device cpu)
 set_tests_properties(forward_full PROPERTIES DISABLED TRUE LABELS full)
+
+add_executable(gpt2_test_generation_full test_generation_full.cpp)
+target_link_libraries(gpt2_test_generation_full PRIVATE gpt2)
+add_test(NAME generation_full COMMAND gpt2_test_generation_full --weights ${CMAKE_SOURCE_DIR}/weights/gpt2 --device cpu)
+set_tests_properties(generation_full PROPERTIES DISABLED TRUE LABELS full)
 
 if(GPT2_ENABLE_CUDA)
   add_executable(gpt2_smoke smoke_main.cpp ${CMAKE_SOURCE_DIR}/kernels/smoke.cu)
@@ -51,6 +66,18 @@ if(GPT2_ENABLE_CUDA)
     GPT2_FORWARD_FIXTURE="${CMAKE_SOURCE_DIR}/tests/fixtures/forward/synthetic.txt")
   add_test(NAME forward_cuda COMMAND gpt2_test_forward_cuda)
   set_tests_properties(forward_cuda PROPERTIES LABELS gpu)
+
+  add_executable(gpt2_test_kv_cache_cuda test_kv_cache_cuda.cpp)
+  target_link_libraries(gpt2_test_kv_cache_cuda PRIVATE gpt2)
+  target_include_directories(gpt2_test_kv_cache_cuda PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME kv_cache_cuda COMMAND gpt2_test_kv_cache_cuda)
+  set_tests_properties(kv_cache_cuda PROPERTIES LABELS gpu)
+
+  add_executable(gpt2_test_generation_cuda test_generation_cuda.cpp)
+  target_link_libraries(gpt2_test_generation_cuda PRIVATE gpt2)
+  target_include_directories(gpt2_test_generation_cuda PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  add_test(NAME generation_cuda COMMAND gpt2_test_generation_cuda)
+  set_tests_properties(generation_cuda PROPERTIES LABELS gpu)
 
   add_executable(gpt2_test_ops_cuda test_ops_cuda.cpp)
   target_link_libraries(gpt2_test_ops_cuda PRIVATE gpt2)

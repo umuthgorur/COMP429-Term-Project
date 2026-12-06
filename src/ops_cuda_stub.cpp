@@ -36,7 +36,7 @@ void layer_norm_cuda(const float*, const float*, const float*, float*, int, int,
 }
 void softmax_cuda(const float*, float*, int, int, void*) { missing(); }
 void causal_softmax_cuda(const float*, float*, int, int, int, int, std::int32_t, std::int32_t,
-                         float, void*) {
+                         float, int, void*) {
   missing();
 }
 void gelu_cuda(const float*, float*, std::int64_t, void*) { missing(); }
@@ -62,6 +62,9 @@ void gemm_strided_batched_cuda(void*, int, int, int, int, const float*, Transpos
 void split_heads_cuda(const float*, float*, int, int, int, int, void*) { missing(); }
 void merge_heads_cuda(const float*, float*, int, int, int, int, void*) { missing(); }
 void gather_token_cuda(const float*, float*, int, int, int, int, void*) { missing(); }
+void write_cached_heads_cuda(const float*, float*, int, int, int, int, int, int, void*) {
+  missing();
+}
 
 }  // namespace detail
 }  // namespace gpt2

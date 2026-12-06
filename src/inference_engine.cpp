@@ -1,37 +1,178 @@
 #include "gpt2/inference_engine.hpp"
 
 #include "gpt2/errors.hpp"
+#include "gpt2/ops.hpp"
+#include "gpt2/tensor.hpp"
 
-#include <cstddef>
+#include <chrono>
+#include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace gpt2 {
+namespace {
+
+std::vector<std::vector<int>> prompts_of(const GenerateRequest& request) {
+  if (!request.batch_prompts.empty() && !request.prompt_token_ids.empty()) {
+    throw std::invalid_argument("set prompt_token_ids or batch_prompts, not both");
+  }
+  if (!request.batch_prompts.empty()) {
+    return request.batch_prompts;
+  }
+  return {request.prompt_token_ids};
+}
+
+}  // namespace
 
 InferenceEngine::InferenceEngine(ModelConfig config, ParallelContext parallel)
     : config_(std::move(config)), parallel_(std::move(parallel)), model_(config_) {
   config_.validate(parallel_.tensor_parallel_size());
 }
 
+void InferenceEngine::ensure_cache(int batch, Device device) {
+  if (cache_ && cache_->allocated() && cache_->layout().batch_size == batch &&
+      cache_->k().device() == device && cache_->layout().num_layers == config_.num_layers &&
+      cache_->layout().num_local_heads == config_.num_heads) {
+    cache_->reset();
+    return;
+  }
+  cache_.reset(new KVCache(config_, parallel_.tensor_parallel_size(), batch));
+  cache_->allocate(device);
+}
+
 GenerateResult InferenceEngine::generate(const GenerateRequest& request) {
-  if (request.prompt_token_ids.empty()) {
+  const std::vector<std::vector<int>> prompts = prompts_of(request);
+  if (prompts.empty() || prompts.front().empty()) {
     throw std::invalid_argument("prompt is empty");
   }
-  if (request.max_new_tokens < 1) {
-    throw std::invalid_argument("max_new_tokens must be >= 1");
+  if (request.max_new_tokens < 0) {
+    throw std::invalid_argument("max_new_tokens must be >= 0");
   }
-  if (request.prompt_token_ids.size() > static_cast<std::size_t>(config_.max_seq_len)) {
+  const int prompt_length = static_cast<int>(prompts.front().size());
+  if (static_cast<std::size_t>(prompt_length) != prompts.front().size() ||
+      prompt_length > config_.max_seq_len) {
     throw std::invalid_argument("prompt plus new tokens exceeds max_seq_len");
   }
-  const int prompt_length = static_cast<int>(request.prompt_token_ids.size());
   if (request.max_new_tokens > config_.max_seq_len - prompt_length) {
     throw std::invalid_argument("prompt plus new tokens exceeds max_seq_len");
   }
-  for (int token_id : request.prompt_token_ids) {
-    if (token_id < 0 || token_id >= config_.vocab_size) {
-      throw std::invalid_argument("token id is outside the vocabulary");
+  for (const std::vector<int>& prompt : prompts) {
+    if (static_cast<int>(prompt.size()) != prompt_length) {
+      throw std::invalid_argument("batch prompts must have equal length");
+    }
+    for (int token_id : prompt) {
+      if (token_id < 0 || token_id >= config_.vocab_size) {
+        throw std::invalid_argument("token id is outside the vocabulary");
+      }
     }
   }
-  throw NotImplemented(4, "InferenceEngine::generate");
+  if (request.stop_on_eos &&
+      (request.eos_token_id < 0 || request.eos_token_id >= config_.vocab_size)) {
+    throw std::invalid_argument("eos token id is outside the vocabulary");
+  }
+  if (!request.greedy &&
+      !(request.temperature > 0.f && std::isfinite(request.temperature))) {
+    throw std::invalid_argument("temperature must be finite and > 0");
+  }
+  if (parallel_.tensor_parallel_size() != 1) {
+    throw NotImplemented(6, "InferenceEngine::generate tensor parallel");
+  }
+
+  GenerateResult result;
+  result.cache_capacity = config_.max_seq_len;
+  result.sequences.resize(prompts.size());
+  result.generated_counts.assign(prompts.size(), 0);
+  for (std::size_t row = 0; row < prompts.size(); ++row) {
+    result.sequences[row] = prompts[row];
+  }
+  if (request.max_new_tokens == 0) {
+    result.token_ids = result.sequences.front();
+    result.stop_reason = "max_tokens";
+    result.cache_tokens = 0;
+    return result;
+  }
+
+  const Device device = model_.token_embedding().device();
+  if (device == Device::CUDA) {
+    parallel_.bind_device();
+  }
+  const int batch = static_cast<int>(prompts.size());
+  ensure_cache(batch, device);
+
+  std::vector<std::int32_t> prompt_tokens(static_cast<std::size_t>(batch * prompt_length));
+  for (int row = 0; row < batch; ++row) {
+    for (int column = 0; column < prompt_length; ++column) {
+      prompt_tokens[static_cast<std::size_t>(row * prompt_length + column)] =
+          prompts[static_cast<std::size_t>(row)][static_cast<std::size_t>(column)];
+    }
+  }
+  Tensor prompt_ids(Shape{batch, prompt_length}, DType::INT32, Device::CPU);
+  prompt_ids.copy_from_host(prompt_tokens.data(), prompt_tokens.size() * sizeof(std::int32_t));
+  Tensor logits(Shape{batch, config_.vocab_size}, DType::FP32, device);
+  Tensor sampled(Shape{batch}, DType::INT32, device);
+  ForwardRequest forward;
+  forward.last_token_only = true;
+
+  const auto prefill_start = std::chrono::steady_clock::now();
+  model_.forward(parallel_, prompt_ids, forward, cache_.get(), logits);
+  const auto sample_one = [&](std::uint64_t step) {
+    if (request.greedy) {
+      greedy_sample(static_cast<const float*>(logits.data()),
+                    static_cast<std::int32_t*>(sampled.data()), batch, config_.vocab_size, device,
+                    nullptr);
+    } else {
+      categorical_sample(static_cast<const float*>(logits.data()),
+                         static_cast<std::int32_t*>(sampled.data()), batch, config_.vocab_size,
+                         request.temperature, request.seed, step, device, nullptr);
+    }
+    std::vector<std::int32_t> host(static_cast<std::size_t>(batch));
+    sampled.copy_to_host(host.data(), host.size() * sizeof(std::int32_t));
+    return host;
+  };
+  std::vector<std::int32_t> chosen = sample_one(0);
+  result.prefill_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - prefill_start)
+          .count();
+
+  std::vector<char> finished(static_cast<std::size_t>(batch), 0);
+  const auto decode_start = std::chrono::steady_clock::now();
+  for (int step = 0; step < request.max_new_tokens; ++step) {
+    bool all_finished = true;
+    for (int row = 0; row < batch; ++row) {
+      if (finished[static_cast<std::size_t>(row)]) {
+        continue;
+      }
+      const int token = chosen[static_cast<std::size_t>(row)];
+      result.sequences[static_cast<std::size_t>(row)].push_back(token);
+      result.generated_counts[static_cast<std::size_t>(row)] += 1;
+      if (request.stop_on_eos && token == request.eos_token_id) {
+        finished[static_cast<std::size_t>(row)] = 1;
+      }
+      if (!finished[static_cast<std::size_t>(row)]) {
+        all_finished = false;
+      }
+    }
+    if (all_finished || step + 1 == request.max_new_tokens) {
+      result.stop_reason = all_finished ? "eos" : "max_tokens";
+      break;
+    }
+    std::vector<std::int32_t> next(static_cast<std::size_t>(batch), 0);
+    for (int row = 0; row < batch; ++row) {
+      if (!finished[static_cast<std::size_t>(row)]) {
+        next[static_cast<std::size_t>(row)] = chosen[static_cast<std::size_t>(row)];
+      }
+    }
+    Tensor next_ids(Shape{batch, 1}, DType::INT32, Device::CPU);
+    next_ids.copy_from_host(next.data(), next.size() * sizeof(std::int32_t));
+    model_.forward(parallel_, next_ids, forward, cache_.get(), logits);
+    chosen = sample_one(static_cast<std::uint64_t>(step) + 1);
+  }
+  result.decode_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - decode_start)
+          .count();
+  result.token_ids = result.sequences.front();
+  result.cache_tokens = cache_->tokens_cached();
+  return result;
 }
 
 }  // namespace gpt2

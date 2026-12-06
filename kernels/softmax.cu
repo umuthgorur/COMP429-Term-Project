@@ -62,15 +62,16 @@ __global__ void softmax_kernel(const float* input, float* output, int rows, int 
 }
 
 __global__ void causal_softmax_kernel(const float* scores, float* output, int rows, int query_len,
-                                     int key_len, int query_offset, int key_offset, float scale) {
+                                     int key_len, int query_offset, int key_offset, float scale,
+                                     int row_stride) {
   __shared__ float max_values[32];
   __shared__ int max_seen[32];
   __shared__ double sum_scratch[32];
   for (int row = blockIdx.x; row < rows; row += gridDim.x) {
     const int query = row % query_len;
     const int query_position = query_offset + query;
-    const float* src = scores + static_cast<std::int64_t>(row) * key_len;
-    float* dst = output + static_cast<std::int64_t>(row) * key_len;
+    const float* src = scores + static_cast<std::int64_t>(row) * row_stride;
+    float* dst = output + static_cast<std::int64_t>(row) * row_stride;
     MaxSeen local;
     local.value = 0.f;
     local.seen = 0;
@@ -126,11 +127,11 @@ void softmax_cuda(const float* input, float* output, int rows, int width, void* 
 
 void causal_softmax_cuda(const float* scores, float* output, int batch, int heads, int query_len,
                          int key_len, std::int32_t query_offset, std::int32_t key_offset,
-                         float scale, void* stream) {
+                         float scale, int row_stride, void* stream) {
   const int rows = batch * heads * query_len;
   constexpr int threads = 256;
   causal_softmax_kernel<<<row_grid(rows), threads, 0, static_cast<cudaStream_t>(stream)>>>(
-      scores, output, rows, query_len, key_len, query_offset, key_offset, scale);
+      scores, output, rows, query_len, key_len, query_offset, key_offset, scale, row_stride);
   GPT2_CUDA_CHECK(cudaGetLastError());
 }
 

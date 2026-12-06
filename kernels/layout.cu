@@ -79,12 +79,44 @@ void merge_heads_cuda(const float* head_major, float* token_major, int batch, in
   GPT2_CUDA_CHECK(cudaGetLastError());
 }
 
+__global__ void write_cached_heads_kernel(const float* src, float* dst, int heads, int query_len,
+                                         int capacity, int head_dim, int position,
+                                         std::int64_t count) {
+  const std::int64_t stride = static_cast<std::int64_t>(gridDim.x) * blockDim.x;
+  for (std::int64_t index = static_cast<std::int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       index < count; index += stride) {
+    const int dim = static_cast<int>(index % head_dim);
+    std::int64_t rest = index / head_dim;
+    const int query = static_cast<int>(rest % query_len);
+    rest /= query_len;
+    const int head = static_cast<int>(rest % heads);
+    const int batch = static_cast<int>(rest / heads);
+    const std::int64_t head_index = static_cast<std::int64_t>(batch) * heads + head;
+    const std::int64_t source =
+        (head_index * query_len + query) * head_dim + dim;
+    const std::int64_t destination =
+        (head_index * capacity + position + query) * head_dim + dim;
+    dst[destination] = src[source];
+  }
+}
+
 void gather_token_cuda(const float* src, float* dst, int batch, int seq, int hidden, int token_index,
                        void* stream) {
   const std::int64_t count = static_cast<std::int64_t>(batch) * hidden;
   constexpr int threads = 256;
   gather_token_kernel<<<element_grid(count, threads), threads, 0, static_cast<cudaStream_t>(stream)>>>(
       src, dst, seq, hidden, token_index, count);
+  GPT2_CUDA_CHECK(cudaGetLastError());
+}
+
+void write_cached_heads_cuda(const float* src, float* dst, int batch, int heads, int query_len,
+                             int capacity, int head_dim, int position, void* stream) {
+  const std::int64_t count =
+      static_cast<std::int64_t>(batch) * heads * query_len * head_dim;
+  constexpr int threads = 256;
+  write_cached_heads_kernel<<<element_grid(count, threads), threads, 0,
+                              static_cast<cudaStream_t>(stream)>>>(
+      src, dst, heads, query_len, capacity, head_dim, position, count);
   GPT2_CUDA_CHECK(cudaGetLastError());
 }
 

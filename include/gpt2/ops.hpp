@@ -48,7 +48,10 @@ void layer_norm(const float* input, const float* gamma, const float* beta, float
 void softmax(const float* input, float* output, std::int64_t rows, std::int64_t width,
              Device device, void* stream = nullptr);
 
-// scores and output: [batch, heads, query_len, key_len], row-major.
+// scores and output: [batch, heads, query_len, key_len], row-major, unless
+// row_stride is larger than key_len. row_stride 0 means packed rows of key_len.
+// A decode step may store one query row in a capacity-wide buffer; only the
+// first key_len entries of each row are read or written.
 // Absolute positions are query_offset + q and key_offset + k.
 // A key is valid when its absolute position is <= the query's absolute position.
 // scale is applied inside this function, once. GPT-2 passes attention_scale(head_dim),
@@ -57,7 +60,8 @@ void softmax(const float* input, float* output, std::int64_t rows, std::int64_t 
 // output may alias scores. Non-finite scores are not supported.
 void causal_softmax(const float* scores, float* output, std::int64_t batch, std::int64_t heads,
                     std::int64_t query_len, std::int64_t key_len, std::int32_t query_offset,
-                    std::int32_t key_offset, float scale, Device device, void* stream = nullptr);
+                    std::int32_t key_offset, float scale, Device device, void* stream = nullptr,
+                    std::int64_t row_stride = 0);
 
 float attention_scale(int head_dim);
 
@@ -145,5 +149,14 @@ void merge_heads(const float* head_major, float* token_major, std::int64_t batch
 void gather_token(const float* src, float* dst, std::int64_t batch, std::int64_t seq,
                   std::int64_t hidden, std::int64_t token_index, Device device,
                   void* stream = nullptr);
+
+// Copies packed head-major rows into one cache layer.
+// src is [batch, heads, query_len, head_dim].
+// dst is [batch, heads, capacity, head_dim].
+// Rows land at positions [position, position + query_len). The gap between
+// heads stays capacity * head_dim, so a short prefix is not packed.
+void write_cached_heads(const float* src, float* dst, std::int64_t batch, std::int64_t heads,
+                        std::int64_t query_len, std::int64_t capacity, std::int64_t head_dim,
+                        std::int64_t position, Device device, void* stream = nullptr);
 
 }  // namespace gpt2

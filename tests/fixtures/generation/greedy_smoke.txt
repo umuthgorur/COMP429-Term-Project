@@ -1,0 +1,4 @@
+revision 607a30d783dfa663caf39e06633721c8d4cfcd7e
+prompt 15496 995
+generated 11 314 1101 407
+settings greedy max_new_tokens 4 eos 50256

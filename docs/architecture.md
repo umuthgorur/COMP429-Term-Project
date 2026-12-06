@@ -1,14 +1,14 @@
 # Architecture
 
-This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. Phase 3 runs a single-device forward pass. Generation, the KV cache, and multi-GPU execution are still later phases.
+This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. Phase 3 runs a single-device forward pass. Phase 4 fills the KV cache and generates tokens on one device. Multi-GPU execution is still a later phase.
 
 ## Implemented in Phase 0
 
 - `ModelConfig` holds GPT-2 Small hyperparameters, checks them, and checks tensor-parallel sizes 1, 2, and 4.
 - `Tensor` owns one contiguous CPU or CUDA buffer. Copies are disabled. The destructor frees the buffer.
 - `ParallelContext` stores the tensor-parallel size, rank, and CUDA device id. A one-GPU all-reduce is a no-op. A multi-GPU all-reduce throws `NotImplemented`.
-- `KVCache` describes the per-rank cache shape and can allocate it on a CUDA build. It does not fill the cache.
-- `Attention`, `FeedForward`, `TransformerBlock`, `GPT2Model`, and `InferenceEngine` construct real objects. `InferenceEngine::generate` checks the request and then throws phase 4. The forward methods are implemented in Phase 3.
+- `KVCache` describes the per-rank cache shape. Phase 4 allocates it on CPU or CUDA, appends projected keys and values, and tracks one logical length for every layer.
+- `Attention`, `FeedForward`, `TransformerBlock`, `GPT2Model`, and `InferenceEngine` construct real objects. The forward methods are Phase 3. `InferenceEngine::generate` is Phase 4 and still rejects tensor-parallel sizes other than 1.
 - `gpt2_info` prints the configuration and, on a CUDA build, queries devices and creates a cuBLAS handle.
 - `gpt2_smoke` allocates a device buffer, writes it from a kernel, and checks the copy back to the host.
 
@@ -38,16 +38,16 @@ These functions take caller-owned buffers. They do not read the KV cache. Host t
 
 `GPT2Model::forward` runs token and position embeddings, every pre-norm block, the final LayerNorm, and the tied LM head. `Attention::forward` and `FeedForward::forward` are the two branches inside a block. The math, layouts, workspace, and tolerances are in [forward_pass.md](forward_pass.md).
 
-A forward with `tensor_parallel_size` other than 1 throws phase 6. A non-null `KVCache*` throws phase 4. `InferenceEngine::generate` still throws phase 4 after it validates the request. There is no autoregressive loop and no NCCL call.
+A forward with `tensor_parallel_size` other than 1 throws phase 6. A null cache is the uncached forward. A non-null cache is prefill or decode. There is no NCCL call.
 
-The CUDA forward path is written and is not yet compiled or run on VALAR. The CPU path was checked locally against the synthetic fixture and against a short Hugging Face logit file.
+The CUDA forward path was validated on a VALAR Tesla T4 on December 2, 2026. The largest pretrained absolute error was `1.93e-3`, and all four last-position top-1 ids matched the Hugging Face reference.
 
 ## Planned
 
 | Phase | Work |
 | --- | --- |
-| 3 | Single-GPU forward. CPU path checked locally. CUDA path is implemented and waiting for VALAR. |
-| 4 | Prefill, autoregressive decode, KV cache updates. Greedy argmax for the first correctness checks. |
+| 3 | Single-GPU forward. Validated on VALAR, including the pretrained CUDA logits. |
+| 4 | Prefill, autoregressive decode, KV cache, greedy and temperature sampling. CPU path checked locally. CUDA path is implemented and waiting for VALAR. |
 | 5 | Token-by-token comparison with Hugging Face. |
 | 6 | Megatron-style tensor parallelism and NCCL. |
 | 7 | Prefill throughput, decode latency, and an Nsight Systems trace of all-reduce. |
@@ -70,7 +70,7 @@ PyTorch and Hugging Face stay outside the inference binary. They are for weight 
 
 `ParallelContext` is move-only so that Phase 6 can store one NCCL communicator without copying it. The model does not store a context. Callers pass it into `forward`. The engine owns one context. This project does not add data parallelism or pipeline parallelism, so the NCCL world size will equal the tensor-parallel size.
 
-`GPT2Model` owns 12 `TransformerBlock`s. Each block owns one `Attention` and one `FeedForward`. `InferenceEngine` owns the model and the context. `KVCache` stays outside the model so a forward pass can be tested with or without a cache. Phase 4's `generate` will own the cache for the request. `WeightLoader` writes parameters into the model. The load does not call NCCL. Tensor parallel size must be 1.
+`GPT2Model` owns 12 `TransformerBlock`s. Each block owns one `Attention` and one `FeedForward`. `InferenceEngine` owns the model, the context, and the KV cache used by `generate`. A direct `GPT2Model::forward` still accepts a caller-owned cache, or a null cache for the uncached baseline. `WeightLoader` writes parameters into the model. The load does not call NCCL. Tensor parallel size must be 1.
 
 Planned call sequence:
 
@@ -147,9 +147,9 @@ Each of K and V is one buffer:
 [num_layers, batch, num_local_heads, max_seq_len, head_dim]
 ```
 
-`num_local_heads = num_heads / tensor_parallel_size`. A rank does not allocate the other ranks' heads. `KVCacheLayout::offset` is the host-side index of that layout. Device kernels in Phase 4 should use the same order.
+`num_local_heads = num_heads / tensor_parallel_size`. A rank does not allocate the other ranks' heads. `KVCacheLayout::offset` is the host-side index of that layout. `write_cached_heads` uses the same order. At tensor-parallel size 1, `num_local_heads` is 12. Phase 6 will pass 6 or 3 without changing this layout.
 
-`tokens_cached` starts at 0. `allocate` is explicit, zeroes both buffers, and uses the current CUDA device. `reset` clears the token count and zeroes memory if the buffers exist. Nothing writes token keys or values yet.
+`tokens_cached` starts at 0 and is one length for every layer. `allocate(device)` zeroes both buffers. `reset` sets the length back to 0 and zeroes the bytes, so a later read cannot see the previous entries. The forward writes positions `[tokens_cached, tokens_cached + new_tokens)` in every layer and commits the new length once, after the launches have been submitted. A thrown error during that forward invalidates the cache until `reset`. The math and the stream contract are in [generation_and_kv_cache.md](generation_and_kv_cache.md).
 
 ## Tensor parallelism (Phase 6)
 

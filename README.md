@@ -55,8 +55,8 @@ docs/             architecture notes and the weight format
 | 0. Project skeleton, config, interfaces, build, smoke test | Implemented and validated on VALAR. |
 | 1. Weight export and loading | Implemented. Checked locally and on VALAR, including CUDA load and readback. |
 | 2. Custom CUDA primitives | Implemented. Host-tested locally and CUDA-tested on a VALAR Tesla T4. |
-| 3. Single-GPU forward | Implemented. CPU tests passed locally, including a short pretrained comparison. CUDA forward has not been compiled or run on VALAR. |
-| 4. Prefill, decode, KV cache | Not started |
+| 3. Single-GPU forward | Implemented and validated on VALAR, including the pretrained CUDA comparison. |
+| 4. Prefill, decode, KV cache, generation | Implemented. CPU tests passed locally, including cached versus uncached logits. CUDA generation has not been compiled or run on VALAR. |
 | 5. Hugging Face token check | Not started |
 | 6. Tensor parallelism and NCCL | Not started |
 | 7. Benchmarks and Nsight Systems | Not started |
@@ -66,7 +66,11 @@ Component boundaries, the memory layout, and the tensor-parallel plan are in [do
 
 ## What runs today
 
-`gpt2_forward` loads a weight directory and runs one forward pass. It prints the logit shape, whether every logit is finite, and the top-k ids at the last position. It does not generate text. `InferenceEngine::generate` still throws phase 4. A forward with tensor-parallel size 2 or 4 throws phase 6. A non-null KV cache throws phase 4.
+`gpt2_forward` loads a weight directory and runs one uncached forward pass. It prints the logit shape, whether every logit is finite, and the top-k ids at the last position.
+
+`gpt2_generate` loads the same directory and generates tokens with the KV cache. `--greedy` is deterministic. `--temperature` samples. `--time` prints diagnostic prefill and decode milliseconds, which are not a benchmark. A tensor-parallel size other than 1 still throws phase 6.
+
+The cache layout, prefill, decode, and stopping rules are in [docs/generation_and_kv_cache.md](docs/generation_and_kv_cache.md).
 
 The forward math is described in [docs/forward_pass.md](docs/forward_pass.md).
 
@@ -81,6 +85,8 @@ The forward math is described in [docs/forward_pass.md](docs/forward_pass.md).
 `gpt2_test_ops_host` checks embedding, layer norm, softmax, causal softmax, GELU, sampling, bias, residual, and GEMM against explicit formulas and `tests/fixtures/ops/reference.txt`.
 
 `gpt2_test_forward_host` checks head layout, attention, the feed-forward network, one transformer block, and a two-layer synthetic model against `tests/fixtures/forward/synthetic.txt`.
+
+`gpt2_test_kv_cache_host` checks cache indexing, a strided write into a buffer whose capacity is longer than the active sequence, prefill, a one-token append, and reset. `gpt2_test_generation_host` checks cached logits against the uncached forward and the generation loop. `gpt2_test_generation_full` is disabled in CTest. It loads `weights/gpt2` and repeats that comparison on the real checkpoint. The CUDA twins are built only with CUDA and carry the `gpu` label.
 
 `gpt2_test_forward_cuda` is built only with CUDA. It runs that same suite on the device.
 

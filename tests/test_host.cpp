@@ -286,13 +286,22 @@ void test_reserved_phases() {
   gpt2::GenerateRequest request;
   request.prompt_token_ids = {1, 2, 3};
   request.max_new_tokens = 4;
-  bool phase4 = false;
+  bool phase6 = false;
   try {
     engine.generate(request);
   } catch (const gpt2::NotImplemented& ex) {
-    phase4 = ex.phase() == 4;
+    phase6 = ex.phase() == 6;
   }
-  CHECK(phase4);
+  CHECK(phase6);
+
+  gpt2::InferenceEngine single(gpt2::ModelConfig::gpt2_small(), gpt2::ParallelContext(1, 0, 0));
+  bool engine_unloaded = false;
+  try {
+    single.generate(request);
+  } catch (const std::runtime_error& ex) {
+    engine_unloaded = std::string(ex.what()).find("not loaded") != std::string::npos;
+  }
+  CHECK(engine_unloaded);
 
   request.prompt_token_ids = {50257};
   bool bad_token = false;

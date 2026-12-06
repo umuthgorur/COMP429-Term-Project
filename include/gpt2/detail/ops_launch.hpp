@@ -22,7 +22,7 @@ void softmax_cuda(const float* input, float* output, int rows, int width, void* 
 
 void causal_softmax_cuda(const float* scores, float* output, int batch, int heads, int query_len,
                          int key_len, std::int32_t query_offset, std::int32_t key_offset,
-                         float scale, void* stream);
+                         float scale, int row_stride, void* stream);
 
 void gelu_cuda(const float* input, float* output, std::int64_t count, void* stream);
 
@@ -57,6 +57,8 @@ void merge_heads_cuda(const float* head_major, float* token_major, int batch, in
                       int head_dim, void* stream);
 void gather_token_cuda(const float* src, float* dst, int batch, int seq, int hidden, int token_index,
                        void* stream);
+void write_cached_heads_cuda(const float* src, float* dst, int batch, int heads, int query_len,
+                             int capacity, int head_dim, int position, void* stream);
 
 }  // namespace detail
 }  // namespace gpt2

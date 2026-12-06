@@ -50,16 +50,24 @@ CublasHandle* ForwardWorkspace::handle() {
 }
 
 void ForwardWorkspace::prepare(const ModelConfig& config, std::int64_t batch, std::int64_t seq,
-                               Device device, bool last_token_only) {
+                               Device device, bool last_token_only, std::int64_t score_columns) {
   if (batch <= 0 || seq <= 0) {
     throw std::invalid_argument("forward batch and sequence must be positive");
   }
+  if (score_columns < 0) {
+    score_columns = seq;
+  }
+  if (score_columns < seq) {
+    throw std::invalid_argument("score columns are shorter than the query length");
+  }
   const bool reuse = device_ == device && batch_ == batch && seq_ == seq &&
-                     last_token_only_ == last_token_only && state.data() != nullptr;
+                     last_token_only_ == last_token_only && score_columns_ == score_columns &&
+                     state.data() != nullptr;
   device_ = device;
   batch_ = batch;
   seq_ = seq;
   last_token_only_ = last_token_only;
+  score_columns_ = score_columns;
   if (reuse) {
     return;
   }
@@ -76,7 +84,7 @@ void ForwardWorkspace::prepare(const ModelConfig& config, std::int64_t batch, st
   assign_tensor(q_heads, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
   assign_tensor(k_heads, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
   assign_tensor(v_heads, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
-  assign_tensor(scores, Shape{batch, heads, seq, seq}, DType::FP32, device);
+  assign_tensor(scores, Shape{batch, heads, seq, score_columns}, DType::FP32, device);
   assign_tensor(context, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
   assign_tensor(merged, Shape{batch, seq, hidden}, DType::FP32, device);
   assign_tensor(proj, Shape{batch, seq, hidden}, DType::FP32, device);

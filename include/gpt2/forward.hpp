@@ -37,8 +37,11 @@ class ForwardWorkspace {
   ForwardWorkspace(ForwardWorkspace&&) noexcept;
   ForwardWorkspace& operator=(ForwardWorkspace&&) noexcept;
 
+  // score_columns < 0 sizes the score buffer as [batch, heads, seq, seq].
+  // A positive value sizes it as [batch, heads, seq, score_columns] so a
+  // one-token decode can reuse a capacity-wide row across growing cache lengths.
   void prepare(const ModelConfig& config, std::int64_t batch, std::int64_t seq, Device device,
-               bool last_token_only);
+               bool last_token_only, std::int64_t score_columns = -1);
   void set_stream(void* stream) { stream_ = stream; }
   void* stream() const { return stream_; }
   CublasHandle* handle();
@@ -47,6 +50,7 @@ class ForwardWorkspace {
   std::int64_t batch() const { return batch_; }
   std::int64_t seq() const { return seq_; }
   bool last_token_only() const { return last_token_only_; }
+  std::int64_t score_columns() const { return score_columns_; }
 
   Tensor state;
   Tensor norm;
@@ -70,6 +74,7 @@ class ForwardWorkspace {
   std::int64_t batch_ = 0;
   std::int64_t seq_ = 0;
   bool last_token_only_ = false;
+  std::int64_t score_columns_ = 0;
   void* stream_ = nullptr;
   std::unique_ptr<CublasHandle> cublas_;
 };

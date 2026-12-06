@@ -1,6 +1,6 @@
 # Single-device forward pass
 
-Phase 3 runs one GPT-2 forward on CPU or on one GPU. It does not generate tokens, read a KV cache, or use NCCL.
+Phase 3 runs one GPT-2 forward on CPU or on one GPU. The uncached path does not read a KV cache. Generation is Phase 4. Neither path uses NCCL.
 
 ## Computation
 
@@ -120,10 +120,8 @@ The local CPU run measured maximum absolute error `1.91e-3`, mean absolute error
 
 ## What is not implemented
 
-- `InferenceEngine::generate` (phase 4)
-- KV-cache prefill and decode (phase 4)
-- Token-by-token generation checks (phase 5)
+- Token-by-token generation checks against a large Hugging Face suite (phase 5)
 - Tensor-parallel sharding and NCCL (phase 6)
 - Benchmarks (phase 7)
 
-Passing a cache pointer or a tensor-parallel size other than 1 is an error. It does not silently run the single-GPU math on a shard.
+A null cache is the uncached forward above. A cache runs prefill or decode, described in [generation_and_kv_cache.md](generation_and_kv_cache.md). Tensor-parallel size other than 1 is still an error. It does not silently run the single-GPU math on a shard.

@@ -641,8 +641,8 @@ void test_rejections(gpt2::GPT2Model& model) {
   rejected = false;
   try {
     model.forward(parallel, ids, &cache, logits);
-  } catch (const gpt2::NotImplemented& ex) {
-    rejected = ex.phase() == 4;
+  } catch (const std::invalid_argument&) {
+    rejected = true;
   }
   CHECK(rejected);
 
