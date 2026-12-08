@@ -181,6 +181,9 @@ target_link_libraries(gpt2_forward PRIVATE gpt2)
 add_executable(gpt2_generate src/generate_main.cpp)
 target_link_libraries(gpt2_generate PRIVATE gpt2)
 
+add_executable(gpt2_validate_generation src/validate_generation.cpp src/generation_reference.cpp)
+target_link_libraries(gpt2_validate_generation PRIVATE gpt2)
+
 enable_testing()
 add_subdirectory(tests)
 add_subdirectory(benchmarks)

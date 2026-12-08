@@ -41,10 +41,21 @@ add_test(NAME forward_full COMMAND gpt2_test_forward_full --weights ${CMAKE_SOUR
   --reference ${CMAKE_SOURCE_DIR}/tests/fixtures/forward/pretrained.bin --device cpu)
 set_tests_properties(forward_full PROPERTIES DISABLED TRUE LABELS full)
 
+add_executable(gpt2_test_generation_reference test_generation_reference.cpp
+  ${CMAKE_SOURCE_DIR}/src/generation_reference.cpp)
+target_include_directories(gpt2_test_generation_reference PRIVATE ${CMAKE_SOURCE_DIR}/include)
+add_test(NAME generation_reference COMMAND gpt2_test_generation_reference)
+
 add_executable(gpt2_test_generation_full test_generation_full.cpp)
 target_link_libraries(gpt2_test_generation_full PRIVATE gpt2)
 add_test(NAME generation_full COMMAND gpt2_test_generation_full --weights ${CMAKE_SOURCE_DIR}/weights/gpt2 --device cpu)
 set_tests_properties(generation_full PROPERTIES DISABLED TRUE LABELS full)
+
+add_test(NAME generation_validation COMMAND ${CMAKE_BINARY_DIR}/gpt2_validate_generation
+  --weights ${CMAKE_SOURCE_DIR}/weights/gpt2
+  --reference ${CMAKE_SOURCE_DIR}/tests/fixtures/generation/hf_generation.bin
+  --device cpu --quick --results ${CMAKE_SOURCE_DIR}/results/generation_validation_cpu.csv)
+set_tests_properties(generation_validation PROPERTIES DISABLED TRUE LABELS full)
 
 if(GPT2_ENABLE_CUDA)
   add_executable(gpt2_smoke smoke_main.cpp ${CMAKE_SOURCE_DIR}/kernels/smoke.cu)

@@ -6,7 +6,7 @@ P4 – Mini Multi-GPU AI Inference. This repository is a GPT-2 inference library
 
 The single-GPU path is implemented. It loads exported GPT-2 Small weights, runs the transformer forward pass, stores keys and values in a KV cache, and generates tokens with greedy or temperature sampling. Matrix multiplies use cuBLAS. Embedding, layer norm, causal softmax, GELU, and sampling are custom kernels. The same model code builds for CPU and CUDA. A host-only build replaces the CUDA calls with stubs.
 
-Multi-GPU execution is not implemented. NCCL is not linked, and a tensor-parallel size other than 1 is rejected. Broader token checks against Hugging Face, and performance measurement, are still planned. PyTorch and Hugging Face are used to export weights and check results. They are not part of the inference runtime.
+Multi-GPU execution is not implemented. NCCL is not linked, and a tensor-parallel size other than 1 is rejected. Token-by-token checks against Hugging Face are described in the generation validation note. Performance measurement is still planned. PyTorch and Hugging Face are used to export weights and check results. They are not part of the inference runtime.
 
 ## Project Structure
 
@@ -54,3 +54,4 @@ Create `weights/gpt2` with `scripts/export_weights.py` first. That directory is 
 - [CUDA kernels](docs/cuda_kernels.md)
 - [Forward pass](docs/forward_pass.md)
 - [Generation and KV cache](docs/generation_and_kv_cache.md)
+- [Generation validation](docs/generation_validation.md)

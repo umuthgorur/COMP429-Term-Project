@@ -90,8 +90,8 @@ Cached prefill and each teacher-forced decode are compared with an uncached forw
   --tokens 15496,995 --max-new-tokens 20 --greedy --time
 ```
 
-`--temperature 0.8 --seed 1` selects sampling. `scripts/decode_tokens.py --tokens 15496,995` prints text from the local tokenizer and does not run a network. `scripts/generate_greedy_reference.py` writes a few Hugging Face greedy ids when the checkpoint is already cached. A large generation suite is Phase 5.
+`--temperature 0.8 --seed 1` selects sampling. `scripts/decode_tokens.py --tokens 15496,995` prints text from the local tokenizer and does not run a network. `scripts/generate_greedy_reference.py` writes a few Hugging Face greedy ids when the checkpoint is already cached. The larger token-by-token comparison is in [Generation validation](generation_validation.md).
 
 ## What is still later
 
-Phase 5 compares generation with Hugging Face across prompts. Phase 6 shards Q, K, and V by local heads and all-reduces the row-parallel projections. Phase 7 times prefill and decode. Phase 4 is not complete until the CUDA tests and a multi-token T4 generation have passed on VALAR.
+Phase 6 shards Q, K, and V by local heads and all-reduces the row-parallel projections. Phase 7 times prefill and decode. The CUDA generation path was checked on a VALAR Tesla T4 on December 6, 2026.

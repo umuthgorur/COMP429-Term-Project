@@ -1,0 +1,44 @@
+revision 607a30d783dfa663caf39e06633721c8d4cfcd7e
+model openai-community/gpt2
+python 3.11.2
+torch 2.7.1
+transformers 4.51.3
+hf_uncached_checks 4
+hf_uncached_max_abs 0
+position_ids contiguous from 0
+selection greedy argmax lowest index on ties
+eos 50256 stop_on_eos 1
+case single quick 1 batch 1 prompt_len 1 max_new 1
+text The
+row 0 prompt 464
+row 0 generated 198
+case hello4 quick 1 batch 1 prompt_len 2 max_new 4
+text Hello world
+row 0 prompt 15496 995
+row 0 generated 11 314 1101 407
+case capital quick 1 batch 1 prompt_len 5 max_new 2
+text The capital of France is
+row 0 prompt 464 3139 286 4881 318
+row 0 generated 262 3139
+case zero quick 1 batch 1 prompt_len 2 max_new 0
+text Hello world
+row 0 prompt 15496 995
+row 0 generated 
+case batch2 quick 1 batch 2 prompt_len 2 max_new 2
+text Hello world | The capital
+row 0 prompt 15496 995
+row 0 generated 11 314
+row 1 prompt 464 3139
+row 1 generated 286 262
+case medium quick 0 batch 1 prompt_len 10 max_new 4
+text In a small village near the river, people gathered
+row 0 prompt 818 257 1402 7404 1474 262 7850 11 661 9272
+row 0 generated 284 2342 262 3344
+case long quick 0 batch 1 prompt_len 60 max_new 2
+text The old library stood at the end of a quiet street. Its windows were tall, and the reading room stayed open until evening. Students came after class with notebooks, and the librarian kept a list of books that needed repair. Rain on the glass made the lamps look warmer than the street outside.
+row 0 prompt 464 1468 5888 6204 379 262 886 286 257 5897 4675 13 6363 9168 547 7331 11 290 262 3555 2119 9658 1280 1566 6180 13 14882 1625 706 1398 351 43935 11 290 262 300 35808 4030 257 1351 286 3835 326 2622 9185 13 10301 319 262 5405 925 262 32209 804 23254 621 262 4675 2354 13
+row 0 generated 198 198
+case hello20 quick 0 batch 1 prompt_len 2 max_new 20
+text Hello world
+row 0 prompt 15496 995
+row 0 generated 11 314 1101 407 1654 644 284 910 13 198 198 1 40 1101 7926 11 475 314 1101 407

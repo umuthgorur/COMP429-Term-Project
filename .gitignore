@@ -39,6 +39,7 @@ huggingface/
 weights/*
 !weights/.gitkeep
 tests/fixtures/forward/pretrained.bin
+tests/fixtures/generation/*.bin
 *.safetensors
 *.pt
 *.pth
