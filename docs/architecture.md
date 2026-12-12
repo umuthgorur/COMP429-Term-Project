@@ -157,7 +157,7 @@ The implemented split, NCCL scheduling, local KV cache, and VALAR commands are i
 
 ## When tensor parallelism may stop helping
 
-This is a hypothesis for Phase 7, not a measurement.
+This is a hypothesis, not a measurement.
 
 Splitting a GEMM reduces arithmetic per GPU and adds an all-reduce of the full hidden state. During prefill the sequence is long, so the GEMMs are large and compute can hide the 24 all-reduces. During decode each step has sequence length 1, the GEMMs shrink to `batch * hidden * hidden`, and the same 24 all-reduces still run. Tensor parallelism stops improving latency when all-reduce time exceeds the saved GEMM time. That crossover shows up first at small batches. Four GPUs move less math per rank and spend more time in NCCL than two GPUs, so 4-GPU decode can be slower than 2-GPU decode even when 2-GPU decode is faster than one GPU. The Nsight Systems trace should show all-reduce gaps on the decode timeline before we treat that as a result.
 
@@ -167,4 +167,4 @@ Splitting a GEMM reduces arithmetic per GPU and adds an all-reduce of the full h
 - `CMAKE_CUDA_ARCHITECTURES` is required. The build does not default to a GPU model.
 - Login nodes may compile and still see zero GPUs. `gpt2_info` returns status 2 in that case. `gpt2_smoke` requires a visible device.
 - Library CUDA calls throw `std::runtime_error` through `GPT2_CUDA_CHECK`. The info program reports probe failures instead of inventing devices.
-- One stream per GPU, overlap, and tuned kernels are Phase 7. Phase 0 uses the default stream inside the smoke kernel only.
+- Each tensor-parallel rank has its own stream, and that rank's cuBLAS handle is bound to it. The benchmark waits on those streams only after every rank has submitted the collective. The smoke kernel still uses the default stream.

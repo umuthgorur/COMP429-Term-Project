@@ -92,6 +92,6 @@ Cached prefill and each teacher-forced decode are compared with an uncached forw
 
 `--temperature 0.8 --seed 1` selects sampling. `scripts/decode_tokens.py --tokens 15496,995` prints text from the local tokenizer and does not run a network. `scripts/generate_greedy_reference.py` writes a few Hugging Face greedy ids when the checkpoint is already cached. The larger token-by-token comparison is in [Generation validation](generation_validation.md).
 
-## What is still later
+## Tensor-parallel cache
 
-Sizes 2 and 4 shard Q, K, and V by local heads and all-reduce the row-parallel projections. See [tensor_parallelism.md](tensor_parallelism.md). Phase 7 times prefill and decode. The CUDA generation path was checked on a VALAR Tesla T4 on December 6, 2026.
+Sizes 2 and 4 store only the local heads and all-reduce the row-parallel projections. See [tensor_parallelism.md](tensor_parallelism.md). Timing is in [benchmarking.md](benchmarking.md). The single-GPU CUDA generation path was checked on a VALAR Tesla T4 on December 6, 2026. The multi-GPU run is still pending.

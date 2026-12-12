@@ -118,10 +118,6 @@ The pretrained comparison uses:
 
 The local CPU run measured maximum absolute error `1.91e-3`, mean absolute error `7.11e-4`, RMSE `8.77e-4`, and maximum relative error `2.48e-5`. The limits sit above that measurement so a CUDA matmul has a small amount of room. They were chosen before the VALAR GPU run. Top-1 agreement is reported and is not treated as the numerical proof.
 
-## What is not implemented
+## Later paths
 
-- Token-by-token generation checks against a large Hugging Face suite (phase 5)
-- Tensor-parallel sharding and NCCL (phase 6)
-- Benchmarks (phase 7)
-
-A null cache is the uncached forward above. A cache runs prefill or decode, described in [generation_and_kv_cache.md](generation_and_kv_cache.md). Tensor-parallel size other than 1 is still an error. It does not silently run the single-GPU math on a shard.
+A null cache is the uncached forward above. A cache runs prefill or decode, described in [generation_and_kv_cache.md](generation_and_kv_cache.md). `GPT2Model::forward` still rejects a tensor-parallel size other than 1. Sizes 2 and 4 run through `TensorParallelSession`, described in [tensor_parallelism.md](tensor_parallelism.md). Timing is in [benchmarking.md](benchmarking.md). VALAR checks for those two paths are still pending.

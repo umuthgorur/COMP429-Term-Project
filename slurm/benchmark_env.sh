@@ -31,13 +31,15 @@ gpt2_require_gpus() {
   fi
 }
 
+# Pass ON only for a profiling job. Benchmark timings stay free of NVTX.
 gpt2_build_nccl() {
+  local nvtx="${1:-OFF}"
   cmake -S . -B build-nccl \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CUDA_ARCHITECTURES=75 \
     -DGPT2_ENABLE_CUDA=ON \
     -DGPT2_ENABLE_NCCL=ON \
-    -DGPT2_ENABLE_NVTX=ON
+    -DGPT2_ENABLE_NVTX="${nvtx}"
   cmake --build build-nccl -j 2
 }
 

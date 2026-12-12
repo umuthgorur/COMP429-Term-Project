@@ -123,9 +123,11 @@ int main() {
     std::cout << "CUDA\n";
     const int cuda_status = print_cuda(gpt2::query_cuda_runtime());
     std::cout << '\n';
-    std::cout << "Phase 0\n";
-    std::cout << "  Inference is not implemented. This program checks the GPT-2 Small\n";
-    std::cout << "  configuration and, on a CUDA build, the visible GPUs and cuBLAS.\n";
+    std::cout << "Status\n";
+    std::cout << "  Single-GPU inference is implemented. Tensor-parallel sizes 2 and 4\n";
+    std::cout << "  are implemented. Their VALAR runtime checks are still pending.\n";
+    std::cout << "  This program prints the configuration and, on a CUDA build, the\n";
+    std::cout << "  visible GPUs and cuBLAS.\n";
     return cuda_status;
   } catch (const std::exception& ex) {
     std::cerr << "gpt2_info failed: " << ex.what() << '\n';

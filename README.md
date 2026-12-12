@@ -6,7 +6,7 @@ P4 – Mini Multi-GPU AI Inference. This repository is a GPT-2 inference library
 
 The single-GPU path is implemented. It loads exported GPT-2 Small weights, runs the transformer forward pass, stores keys and values in a KV cache, and generates tokens with greedy or temperature sampling. Matrix multiplies use cuBLAS. Embedding, layer norm, causal softmax, GELU, and sampling are custom kernels. The same model code builds for CPU and CUDA. A host-only build replaces the CUDA calls with stubs.
 
-Tensor-parallel sizes 2 and 4 split attention heads and the feed-forward layer across GPUs and sum the partial outputs with NCCL. Size 1 is the single-device path. The CUDA and NCCL path is for VALAR; this Mac only builds the host code. The split and the all-reduces are in the tensor-parallelism note. `gpt2_benchmark` times prefill, cached decode, and generation. Multi-GPU timings count only after the VALAR correctness checks pass. PyTorch and Hugging Face export weights and check results. They are not part of the inference runtime.
+Tensor-parallel sizes 2 and 4 split attention heads and the feed-forward layer across GPUs and sum the partial outputs with NCCL. Size 1 is the single-device path. The CUDA and NCCL path is for VALAR; this Mac only builds the host code. The split and the all-reduces are in the tensor-parallelism note. `gpt2_benchmark` times prefill, cached decode, and generation. Phases 6 and 7 are implemented. Their VALAR runtime checks are still pending, and multi-GPU timings count only after those checks pass. PyTorch and Hugging Face export weights and check results. They are not part of the inference runtime.
 
 ## Project Structure
 

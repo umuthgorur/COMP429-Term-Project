@@ -79,7 +79,7 @@ output[row, column] = input[row, column] + bias[column]
 output[i] = left[i] + right[i]
 ```
 
-Both are 256-thread grid-stride elementwise kernels. Bias output may alias the input and must not alias the bias vector. Residual output may alias either input. The bias is a full row. Phase 6 should add a row-parallel bias once, after all-reduce, by calling this on the full hidden vector. This phase does not call NCCL.
+Both are 256-thread grid-stride elementwise kernels. Bias output may alias the input and must not alias the bias vector. Residual output may alias either input. The bias is a full row. At tensor-parallel size greater than 1 the session calls this on the full hidden vector after the all-reduce. This kernel does not call NCCL.
 
 ## cuBLAS row-major GEMM
 

@@ -19,7 +19,7 @@ set -euo pipefail
 source "${SLURM_SUBMIT_DIR:-$PWD}/slurm/benchmark_env.sh"
 gpt2_benchmark_setup
 gpt2_require_gpus 4
-gpt2_build_nccl
+gpt2_build_nccl ON
 gpt2_single_gpu_gates
 gpt2_tp_gates 2
 gpt2_tp_gates 4

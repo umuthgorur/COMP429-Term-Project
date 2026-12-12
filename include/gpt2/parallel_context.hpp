@@ -4,13 +4,11 @@
 
 namespace gpt2 {
 
-// One rank's view of tensor parallelism. This project does not use data
-// parallelism or pipeline parallelism, so the NCCL world size is the tensor
-// parallel size.
-//
-// The context is move-only. Phase 6 will store an NCCL communicator here, and
-// that communicator must have a single owner. Phase 0 stores only integers and
-// does not create a communicator.
+// One rank's view of tensor parallelism: size, rank, and CUDA device id.
+// This project does not use data parallelism or pipeline parallelism.
+// NCCL communicators live in TensorParallelGroup, one per device, not here.
+// allreduce_fp32 stays a no-op at size 1 and rejects every other size, because
+// one buffer cannot take part in a multi-GPU collective.
 class ParallelContext {
  public:
   ParallelContext(int tensor_parallel_size, int rank, int device_id);
@@ -28,10 +26,8 @@ class ParallelContext {
   // Selects this rank's CUDA device. Requires a CUDA build.
   void bind_device() const;
 
-  // Sums an FP32 buffer across ranks.
-  // Tensor parallel size 1 is a no-op (the sum is the local value).
-  // Tensor parallel size 2 or 4 is Phase 6 and throws NotImplemented.
-  // Single-GPU inference must not require NCCL.
+  // Size 1 returns without touching the buffer. Any other size throws
+  // NotImplemented. The real sum is TensorParallelGroup::allreduce_sum.
   void allreduce_fp32(float* data, std::size_t count) const;
 
  private:

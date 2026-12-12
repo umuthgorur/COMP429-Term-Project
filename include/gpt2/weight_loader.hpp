@@ -10,8 +10,9 @@ namespace gpt2 {
 class GPT2Model;
 class ParallelContext;
 
-// Reads a Phase 1 weight directory (manifest.txt + weights.bin).
-// Tensor parallel size must be 1. Sizes 2 and 4 throw NotImplemented (Phase 6).
+// Reads manifest.txt and weights.bin into one full model.
+// tensor_parallel_size must be 1. Sizes 2 and 4 throw NotImplemented.
+// InferenceEngine::load_weights shards a temporary full load for those sizes.
 // device selects where the tensors are allocated. CUDA copies host bytes onto
 // the current device after ParallelContext::bind_device.
 class WeightLoader {

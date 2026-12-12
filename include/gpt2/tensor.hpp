@@ -8,7 +8,7 @@
 namespace gpt2 {
 
 // FP32 is the project default until token-level correctness is established.
-// INT32 is for token ids. There is no FP16 path in Phase 0.
+// INT32 is for token ids. Activations and weights stay FP32.
 enum class DType {
   FP32,
   INT32,
