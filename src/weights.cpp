@@ -154,24 +154,25 @@ bool host_is_little_endian() {
 }
 
 void validate_block_weights(const ModelConfig& config, const TransformerBlockWeights& weights,
-                            int layer) {
+                            int layer, int tensor_parallel_size) {
   const std::int64_t hidden = config.hidden_size;
-  const std::int64_t intermediate = config.intermediate_size;
+  const std::int64_t local_hidden = config.local_hidden_size(tensor_parallel_size);
+  const std::int64_t intermediate = config.local_intermediate_size(tensor_parallel_size);
   const std::string prefix = "block." + std::to_string(layer) + " ";
   require_tensor((prefix + "ln_1.weight").c_str(), weights.ln1_weight, {hidden});
-  require_tensor((prefix + "q.weight").c_str(), weights.q_weight, {hidden, hidden});
-  require_tensor((prefix + "k.weight").c_str(), weights.k_weight, {hidden, hidden});
-  require_tensor((prefix + "v.weight").c_str(), weights.v_weight, {hidden, hidden});
+  require_tensor((prefix + "q.weight").c_str(), weights.q_weight, {local_hidden, hidden});
+  require_tensor((prefix + "k.weight").c_str(), weights.k_weight, {local_hidden, hidden});
+  require_tensor((prefix + "v.weight").c_str(), weights.v_weight, {local_hidden, hidden});
   require_tensor((prefix + "attn_proj.weight").c_str(), weights.attn_proj_weight,
-                 {hidden, hidden});
+                 {hidden, local_hidden});
   require_tensor((prefix + "ln_2.weight").c_str(), weights.ln2_weight, {hidden});
   require_tensor((prefix + "fc.weight").c_str(), weights.fc_weight, {intermediate, hidden});
   require_tensor((prefix + "proj.weight").c_str(), weights.proj_weight, {hidden, intermediate});
   if (config.use_bias) {
     require_tensor((prefix + "ln_1.bias").c_str(), weights.ln1_bias, {hidden});
-    require_tensor((prefix + "q.bias").c_str(), weights.q_bias, {hidden});
-    require_tensor((prefix + "k.bias").c_str(), weights.k_bias, {hidden});
-    require_tensor((prefix + "v.bias").c_str(), weights.v_bias, {hidden});
+    require_tensor((prefix + "q.bias").c_str(), weights.q_bias, {local_hidden});
+    require_tensor((prefix + "k.bias").c_str(), weights.k_bias, {local_hidden});
+    require_tensor((prefix + "v.bias").c_str(), weights.v_bias, {local_hidden});
     require_tensor((prefix + "attn_proj.bias").c_str(), weights.attn_proj_bias, {hidden});
     require_tensor((prefix + "ln_2.bias").c_str(), weights.ln2_bias, {hidden});
     require_tensor((prefix + "fc.bias").c_str(), weights.fc_bias, {intermediate});

@@ -94,4 +94,4 @@ Cached prefill and each teacher-forced decode are compared with an uncached forw
 
 ## What is still later
 
-Phase 6 shards Q, K, and V by local heads and all-reduces the row-parallel projections. Phase 7 times prefill and decode. The CUDA generation path was checked on a VALAR Tesla T4 on December 6, 2026.
+Sizes 2 and 4 shard Q, K, and V by local heads and all-reduce the row-parallel projections. See [tensor_parallelism.md](tensor_parallelism.md). Phase 7 times prefill and decode. The CUDA generation path was checked on a VALAR Tesla T4 on December 6, 2026.

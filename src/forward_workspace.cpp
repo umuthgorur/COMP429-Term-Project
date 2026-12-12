@@ -50,7 +50,8 @@ CublasHandle* ForwardWorkspace::handle() {
 }
 
 void ForwardWorkspace::prepare(const ModelConfig& config, std::int64_t batch, std::int64_t seq,
-                               Device device, bool last_token_only, std::int64_t score_columns) {
+                               Device device, bool last_token_only, std::int64_t score_columns,
+                               int local_heads, int local_intermediate) {
   if (batch <= 0 || seq <= 0) {
     throw std::invalid_argument("forward batch and sequence must be positive");
   }
@@ -60,33 +61,46 @@ void ForwardWorkspace::prepare(const ModelConfig& config, std::int64_t batch, st
   if (score_columns < seq) {
     throw std::invalid_argument("score columns are shorter than the query length");
   }
+  if (local_heads < 0) {
+    local_heads = config.num_heads;
+  }
+  if (local_intermediate < 0) {
+    local_intermediate = config.intermediate_size;
+  }
+  if (local_heads <= 0 || local_intermediate <= 0) {
+    throw std::invalid_argument("local attention and feed-forward widths must be positive");
+  }
   const bool reuse = device_ == device && batch_ == batch && seq_ == seq &&
                      last_token_only_ == last_token_only && score_columns_ == score_columns &&
+                     local_heads_ == local_heads && local_intermediate_ == local_intermediate &&
                      state.data() != nullptr;
   device_ = device;
   batch_ = batch;
   seq_ = seq;
   last_token_only_ = last_token_only;
   score_columns_ = score_columns;
+  local_heads_ = local_heads;
+  local_intermediate_ = local_intermediate;
   if (reuse) {
     return;
   }
 
   const std::int64_t hidden = config.hidden_size;
-  const std::int64_t heads = config.num_heads;
+  const std::int64_t heads = local_heads;
   const std::int64_t head_dim = config.head_dim;
-  const std::int64_t intermediate = config.intermediate_size;
+  const std::int64_t qkv = heads * head_dim;
+  const std::int64_t intermediate = local_intermediate;
   assign_tensor(state, Shape{batch, seq, hidden}, DType::FP32, device);
   assign_tensor(norm, Shape{batch, seq, hidden}, DType::FP32, device);
-  assign_tensor(q, Shape{batch, seq, hidden}, DType::FP32, device);
-  assign_tensor(k, Shape{batch, seq, hidden}, DType::FP32, device);
-  assign_tensor(v, Shape{batch, seq, hidden}, DType::FP32, device);
+  assign_tensor(q, Shape{batch, seq, qkv}, DType::FP32, device);
+  assign_tensor(k, Shape{batch, seq, qkv}, DType::FP32, device);
+  assign_tensor(v, Shape{batch, seq, qkv}, DType::FP32, device);
   assign_tensor(q_heads, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
   assign_tensor(k_heads, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
   assign_tensor(v_heads, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
   assign_tensor(scores, Shape{batch, heads, seq, score_columns}, DType::FP32, device);
   assign_tensor(context, Shape{batch, heads, seq, head_dim}, DType::FP32, device);
-  assign_tensor(merged, Shape{batch, seq, hidden}, DType::FP32, device);
+  assign_tensor(merged, Shape{batch, seq, qkv}, DType::FP32, device);
   assign_tensor(proj, Shape{batch, seq, hidden}, DType::FP32, device);
   assign_tensor(ff, Shape{batch, seq, intermediate}, DType::FP32, device);
   if (last_token_only) {

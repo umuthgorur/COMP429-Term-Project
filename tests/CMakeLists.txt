@@ -41,6 +41,16 @@ add_test(NAME forward_full COMMAND gpt2_test_forward_full --weights ${CMAKE_SOUR
   --reference ${CMAKE_SOURCE_DIR}/tests/fixtures/forward/pretrained.bin --device cpu)
 set_tests_properties(forward_full PROPERTIES DISABLED TRUE LABELS full)
 
+add_executable(gpt2_test_shard test_shard.cpp)
+target_link_libraries(gpt2_test_shard PRIVATE gpt2)
+target_include_directories(gpt2_test_shard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME shard COMMAND gpt2_test_shard)
+
+add_executable(gpt2_test_tensor_parallel test_tensor_parallel.cpp)
+target_link_libraries(gpt2_test_tensor_parallel PRIVATE gpt2)
+target_include_directories(gpt2_test_tensor_parallel PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_test(NAME tensor_parallel COMMAND gpt2_test_tensor_parallel --device cpu)
+
 add_executable(gpt2_test_generation_reference test_generation_reference.cpp
   ${CMAKE_SOURCE_DIR}/src/generation_reference.cpp)
 target_include_directories(gpt2_test_generation_reference PRIVATE ${CMAKE_SOURCE_DIR}/include)
@@ -91,6 +101,16 @@ if(GPT2_ENABLE_CUDA)
   set_tests_properties(generation_cuda PROPERTIES LABELS gpu)
 
   add_executable(gpt2_test_ops_cuda test_ops_cuda.cpp)
+  if(GPT2_ENABLE_NCCL)
+    add_executable(gpt2_test_nccl test_nccl.cpp)
+    target_link_libraries(gpt2_test_nccl PRIVATE gpt2)
+    add_test(NAME nccl_smoke_2 COMMAND gpt2_test_nccl --gpus 2)
+    set_tests_properties(nccl_smoke_2 PROPERTIES LABELS multi_gpu)
+    add_test(NAME nccl_smoke_4 COMMAND gpt2_test_nccl --gpus 4)
+    set_tests_properties(nccl_smoke_4 PROPERTIES LABELS multi_gpu)
+    add_test(NAME tensor_parallel_cuda COMMAND gpt2_test_tensor_parallel --device cuda --max-tp 4)
+    set_tests_properties(tensor_parallel_cuda PROPERTIES LABELS multi_gpu)
+  endif()
   target_link_libraries(gpt2_test_ops_cuda PRIVATE gpt2)
   add_test(NAME ops_cuda COMMAND gpt2_test_ops_cuda)
   set_tests_properties(ops_cuda PROPERTIES LABELS gpu)

@@ -2,7 +2,7 @@
 
 Phase 5 compares single-device greedy generation with the original Hugging Face GPT-2 Small checkpoint. The C++ runtime does not link PyTorch. The reference is a file produced by `scripts/generate_generation_reference.py`, and `gpt2_validate_generation` reads that file.
 
-The same file is the reference for a later tensor-parallel run. It has no GPU count and no shard size. Case ids, token ids, and the numeric limits below stay fixed. This phase still rejects `tensor_parallel_size` other than 1.
+The same file is the reference for every tensor-parallel size. It has no GPU count and no shard size. Case ids, token ids, and the numeric limits below stay fixed. `--tp 2` and `--tp 4` read this file unchanged. `--tp 1` stays on the single-device engine.
 
 ## Checkpoint
 

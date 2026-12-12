@@ -10,6 +10,10 @@
 #include <vector>
 
 namespace gpt2 {
+class TensorParallelSession;
+}
+
+namespace gpt2 {
 
 // One generation request. prompt_token_ids is the batch-1 prompt.
 // batch_prompts is an equal-length batch and must not be combined with
@@ -47,27 +51,66 @@ struct GenerateResult {
 };
 
 // Owns the model, the parallel context, and the KV cache used by generate.
-// Load weights through model() before a request with max_new_tokens > 0.
+// The single-context constructor is the TP=1 path. A context whose tensor
+// parallel size is not 1 still rejects generate; that check stays so a lone
+// rank cannot pretend to be a group.
+// The device-list constructor with size 2 or 4 owns one sharded model per GPU
+// and runs them in lockstep. Size 1 uses the same code as the single-context
+// constructor. Load either path with load_weights.
 class InferenceEngine {
  public:
   InferenceEngine(ModelConfig config, ParallelContext parallel);
+  InferenceEngine(ModelConfig config, int tensor_parallel_size, std::vector<int> devices,
+                  Device device);
+  ~InferenceEngine();
+  InferenceEngine(InferenceEngine&&) noexcept;
+  InferenceEngine& operator=(InferenceEngine&&) noexcept;
 
   const ModelConfig& config() const { return config_; }
   const ParallelContext& parallel() const { return parallel_; }
-  GPT2Model& model() { return model_; }
-  const GPT2Model& model() const { return model_; }
+  int tensor_parallel_size() const;
+  GPT2Model& model();
+  const GPT2Model& model() const;
+  GPT2Model& model(int rank);
+  const GPT2Model& model(int rank) const;
 
-  // Validates the request. Tensor-parallel size other than 1 throws phase 6.
-  // An invalid request throws std::invalid_argument and does not report success.
+  // TP=1 loads the full matrices onto this context's device.
+  // TP>1 loads on the host, then keeps only that rank's shards on each device.
+  LoadReport load_weights(const std::string& directory, Device device);
+
+  // Copies a full CPU or matching model. TP>1 shards it. Tests use this
+  // instead of a weight directory.
+  void copy_full_weights(const GPT2Model& full, Device device);
+
+  // Validates the request. A single context with tensor parallel size other
+  // than 1 throws phase 6. An invalid request throws std::invalid_argument.
   GenerateResult generate(const GenerateRequest& request);
+
+  // Rank-0 logits. use_cache false is the uncached forward. use_cache true uses
+  // the engine caches; call reset_cache first. TP=1 delegates to GPT2Model.
+  void forward(const Tensor& input_ids, const ForwardRequest& request, bool use_cache,
+               Tensor& logits);
+  void reset_cache(int batch);
+  int cache_tokens() const;
+  std::uint64_t collective_count() const;
+  void reset_collective_count();
+  const std::vector<int>& device_ids() const;
+  std::size_t weight_bytes(int rank) const;
+  std::size_t cache_bytes(int rank) const;
+  std::string device_name(int rank) const;
 
  private:
   void ensure_cache(int batch, Device device);
+  GenerateResult generate_single(const GenerateRequest& request);
+  GenerateResult generate_distributed(const GenerateRequest& request);
 
   ModelConfig config_;
   ParallelContext parallel_;
   GPT2Model model_;
   std::unique_ptr<KVCache> cache_;
+  std::vector<int> device_ids_;
+  Device weight_device_ = Device::CPU;
+  std::unique_ptr<TensorParallelSession> session_;
 };
 
 }  // namespace gpt2

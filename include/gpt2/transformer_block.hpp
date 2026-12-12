@@ -27,7 +27,8 @@ class TransformerBlock {
   const TransformerBlockWeights& weights() const;
 
   // Replaces this block's parameters. The previous tensors are freed.
-  void set_weights(TransformerBlockWeights weights);
+  // tensor_parallel_size 1 expects full matrices. 2 or 4 expect local shards.
+  void set_weights(TransformerBlockWeights weights, int tensor_parallel_size = 1);
 
   // x and y are [batch, seq, hidden]. y is the block output, residual included.
   // y may alias x. A non-null cache updates that layer's keys and values.

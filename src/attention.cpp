@@ -1,6 +1,5 @@
 #include "gpt2/attention.hpp"
 
-#include "gpt2/errors.hpp"
 #include "gpt2/forward.hpp"
 #include "gpt2/kv_cache.hpp"
 #include "gpt2/ops.hpp"
@@ -50,7 +49,7 @@ void attend_cached(const Tensor& x, const TransformerBlockWeights& weights, KVCa
                    Tensor& y, ForwardWorkspace& workspace, const Tensor* q_bias,
                    const Tensor* k_bias, const Tensor* v_bias, const Tensor* proj_bias,
                    int layer, std::int64_t batch, std::int64_t seq, std::int64_t hidden,
-                   std::int64_t heads, std::int64_t head_dim) {
+                   std::int64_t qkv_width, std::int64_t heads, std::int64_t head_dim) {
   if (cache.tokens_cached() < 0 || !cache.allocated()) {
     throw std::invalid_argument("KV cache is not ready");
   }
@@ -72,9 +71,9 @@ void attend_cached(const Tensor& x, const TransformerBlockWeights& weights, KVCa
   }
   const Device device = x.device();
   const std::int64_t tokens = batch * seq;
-  project(x, weights.q_weight, q_bias, workspace.q, tokens, hidden, hidden, workspace);
-  project(x, weights.k_weight, k_bias, workspace.k, tokens, hidden, hidden, workspace);
-  project(x, weights.v_weight, v_bias, workspace.v, tokens, hidden, hidden, workspace);
+  project(x, weights.q_weight, q_bias, workspace.q, tokens, hidden, qkv_width, workspace);
+  project(x, weights.k_weight, k_bias, workspace.k, tokens, hidden, qkv_width, workspace);
+  project(x, weights.v_weight, v_bias, workspace.v, tokens, hidden, qkv_width, workspace);
   split_heads(read_float(workspace.q), write_float(workspace.q_heads), batch, seq, heads, head_dim,
               device, workspace.stream());
   split_heads(read_float(workspace.k), write_float(workspace.k_heads), batch, seq, heads, head_dim,
@@ -104,7 +103,7 @@ void attend_cached(const Tensor& x, const TransformerBlockWeights& weights, KVCa
                        workspace.handle(), workspace.stream());
   merge_heads(read_float(workspace.context), write_float(workspace.merged), batch, seq, heads,
               head_dim, device, workspace.stream());
-  project(workspace.merged, weights.attn_proj_weight, proj_bias, y, tokens, hidden, hidden,
+  project(workspace.merged, weights.attn_proj_weight, proj_bias, y, tokens, qkv_width, hidden,
           workspace);
 }
 
@@ -120,48 +119,52 @@ Attention::Attention(const ModelConfig& config, int layer_index)
 void Attention::forward(const ParallelContext& parallel, const Tensor& x,
                         const TransformerBlockWeights& weights, KVCache* cache, Tensor& y,
                         ForwardWorkspace& workspace) const {
-  if (parallel.tensor_parallel_size() != 1) {
-    throw NotImplemented(6, "Attention::forward tensor parallel");
-  }
   const Device device = x.device();
   const std::int64_t batch = x.shape().rank() == 3 ? x.shape()[0] : 0;
   const std::int64_t seq = x.shape().rank() == 3 ? x.shape()[1] : 0;
   const std::int64_t hidden = config_.hidden_size;
-  const std::int64_t heads = config_.num_heads;
+  const int tensor_parallel_size = parallel.tensor_parallel_size();
+  const std::int64_t heads = config_.local_num_heads(tensor_parallel_size);
   const std::int64_t head_dim = config_.head_dim;
+  const std::int64_t qkv_width = heads * head_dim;
   require_hidden(x, batch, seq, hidden, device, "attention input");
   require_hidden(y, batch, seq, hidden, device, "attention output");
-  require_matrix(weights.q_weight, hidden, hidden, device, "q");
-  require_matrix(weights.k_weight, hidden, hidden, device, "k");
-  require_matrix(weights.v_weight, hidden, hidden, device, "v");
-  require_matrix(weights.attn_proj_weight, hidden, hidden, device, "attn_proj");
+  require_matrix(weights.q_weight, qkv_width, hidden, device, "q");
+  require_matrix(weights.k_weight, qkv_width, hidden, device, "k");
+  require_matrix(weights.v_weight, qkv_width, hidden, device, "v");
+  require_matrix(weights.attn_proj_weight, hidden, qkv_width, device, "attn_proj");
   const Tensor* q_bias = nullptr;
   const Tensor* k_bias = nullptr;
   const Tensor* v_bias = nullptr;
+  // The output projection is row-parallel. Its bias is the full hidden vector
+  // and is added once, after the all-reduce, when more than one rank participates.
+  // Adding it here on every rank would scale the bias by the tensor-parallel size.
   const Tensor* proj_bias = nullptr;
   if (config_.use_bias) {
-    require_vector(weights.q_bias, hidden, device, "q");
-    require_vector(weights.k_bias, hidden, device, "k");
-    require_vector(weights.v_bias, hidden, device, "v");
+    require_vector(weights.q_bias, qkv_width, device, "q");
+    require_vector(weights.k_bias, qkv_width, device, "k");
+    require_vector(weights.v_bias, qkv_width, device, "v");
     require_vector(weights.attn_proj_bias, hidden, device, "attn_proj");
     q_bias = &weights.q_bias;
     k_bias = &weights.k_bias;
     v_bias = &weights.v_bias;
-    proj_bias = &weights.attn_proj_bias;
+    if (tensor_parallel_size == 1) {
+      proj_bias = &weights.attn_proj_bias;
+    }
   }
   if (workspace.device() != device || workspace.batch() != batch || workspace.seq() != seq) {
     throw std::invalid_argument("attention workspace does not match the activation");
   }
   if (cache != nullptr) {
     attend_cached(x, weights, *cache, y, workspace, q_bias, k_bias, v_bias, proj_bias,
-                  layer_index_, batch, seq, hidden, heads, head_dim);
+                  layer_index_, batch, seq, hidden, qkv_width, heads, head_dim);
     return;
   }
 
   const std::int64_t tokens = batch * seq;
-  project(x, weights.q_weight, q_bias, workspace.q, tokens, hidden, hidden, workspace);
-  project(x, weights.k_weight, k_bias, workspace.k, tokens, hidden, hidden, workspace);
-  project(x, weights.v_weight, v_bias, workspace.v, tokens, hidden, hidden, workspace);
+  project(x, weights.q_weight, q_bias, workspace.q, tokens, hidden, qkv_width, workspace);
+  project(x, weights.k_weight, k_bias, workspace.k, tokens, hidden, qkv_width, workspace);
+  project(x, weights.v_weight, v_bias, workspace.v, tokens, hidden, qkv_width, workspace);
   split_heads(read_float(workspace.q), write_float(workspace.q_heads), batch, seq, heads, head_dim,
               device, workspace.stream());
   split_heads(read_float(workspace.k), write_float(workspace.k_heads), batch, seq, heads, head_dim,
@@ -187,7 +190,7 @@ void Attention::forward(const ParallelContext& parallel, const Tensor& x,
                        workspace.handle(), workspace.stream());
   merge_heads(read_float(workspace.context), write_float(workspace.merged), batch, seq, heads,
               head_dim, device, workspace.stream());
-  project(workspace.merged, weights.attn_proj_weight, proj_bias, y, tokens, hidden, hidden,
+  project(workspace.merged, weights.attn_proj_weight, proj_bias, y, tokens, qkv_width, hidden,
           workspace);
 }
 

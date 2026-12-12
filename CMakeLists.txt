@@ -17,7 +17,7 @@ option(GPT2_ENABLE_CUDA
   "Build CUDA kernels and link cuBLAS. OFF compiles host-only configuration code."
   ON)
 option(GPT2_ENABLE_NCCL
-  "Link NCCL for tensor-parallel communication. Leave OFF until Phase 6."
+  "Link NCCL for tensor-parallel communication. Required for CUDA TP=2 and TP=4."
   OFF)
 set(GPT2_CUDA_ARCHITECTURES "" CACHE STRING
   "CUDA architectures used when CMAKE_CUDA_ARCHITECTURES is not set (example: 75 or 80;90)")
@@ -106,6 +106,8 @@ set(GPT2_SOURCES
   src/model.cpp
   src/forward_workspace.cpp
   src/inference_engine.cpp
+  src/shard.cpp
+  src/tensor_parallel.cpp
   src/device_info.cpp
   src/ops_cpu.cpp
 )
@@ -142,21 +144,28 @@ if(GPT2_ENABLE_CUDA)
 endif()
 
 if(GPT2_ENABLE_NCCL)
+  set(NCCL_ROOT "" CACHE PATH "NCCL install prefix. NCCL_ROOT or NCCL_HOME may be set instead.")
   find_path(NCCL_INCLUDE_DIR NAMES nccl.h
     HINTS
+      ${NCCL_ROOT}
       $ENV{NCCL_ROOT}
+      $ENV{NCCL_HOME}
       ${CUDAToolkit_ROOT}
       ${CUDAToolkit_INCLUDE_DIRS}
     PATH_SUFFIXES include)
   find_library(NCCL_LIBRARY NAMES nccl
     HINTS
+      ${NCCL_ROOT}
       $ENV{NCCL_ROOT}
+      $ENV{NCCL_HOME}
       ${CUDAToolkit_LIBRARY_DIR}
     PATH_SUFFIXES lib lib64)
   if(NOT NCCL_INCLUDE_DIR OR NOT NCCL_LIBRARY)
     message(FATAL_ERROR
       "GPT2_ENABLE_NCCL=ON but NCCL was not found.\n"
-      "Load the cluster module that provides NCCL, or set NCCL_ROOT to its prefix.\n"
+      "Load the cluster module that provides NCCL, or pass -DNCCL_ROOT=/path.\n"
+      "NCCL_ROOT and NCCL_HOME are also read from the environment.\n"
+      "On VALAR the prefix is /opt/ohpc/pub/libs/nccl/2.28.9-cuda12.9.\n"
       "This project does not install NCCL.\n"
       "Single-GPU work does not need NCCL: leave GPT2_ENABLE_NCCL=OFF.")
   endif()

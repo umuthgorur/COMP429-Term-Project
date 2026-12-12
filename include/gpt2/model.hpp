@@ -36,6 +36,10 @@ class GPT2Model {
   // Called by WeightLoader after every tensor has been read.
   // A throw leaves the previous weights in place.
   void adopt_loaded_weights(ModelWeights weights);
+  // Same ownership transfer for one tensor-parallel rank. Sharded Q, K, V,
+  // attention projection, and feed-forward matrices use the local widths.
+  // Embeddings, LayerNorms, and row-parallel biases stay full size.
+  void adopt_sharded_weights(ModelWeights weights, int tensor_parallel_size);
 
   // input_ids: [batch, seq] INT32 token ids, on CPU or on the weight device.
   // Host ids are validated before any copy to CUDA. Device ids are copied back

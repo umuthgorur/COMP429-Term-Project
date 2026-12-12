@@ -85,7 +85,7 @@ bool host_is_little_endian();
 std::string block_weight_name(int layer, const char* suffix);
 
 void validate_block_weights(const ModelConfig& config, const TransformerBlockWeights& weights,
-                            int layer);
+                            int layer, int tensor_parallel_size = 1);
 void validate_model_weights(const ModelConfig& config, const ModelWeights& weights);
 
 class GPT2Model;

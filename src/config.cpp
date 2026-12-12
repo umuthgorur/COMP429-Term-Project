@@ -35,6 +35,10 @@ int ModelConfig::local_num_heads(int tensor_parallel_size) const {
   return num_heads / tensor_parallel_size;
 }
 
+int ModelConfig::local_hidden_size(int tensor_parallel_size) const {
+  return local_num_heads(tensor_parallel_size) * head_dim;
+}
+
 int ModelConfig::local_intermediate_size(int tensor_parallel_size) const {
   require_supported_tensor_parallel_size(tensor_parallel_size);
   if (intermediate_size <= 0 || intermediate_size % tensor_parallel_size != 0) {

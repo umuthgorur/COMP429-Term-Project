@@ -28,12 +28,37 @@ constexpr double kCacheMeanTol = 2e-4;
 
 void usage() {
   std::cerr << "usage: gpt2_validate_generation --weights DIR --reference FILE "
-               "[--device cpu|cuda] [--cuda-device N] [--quick] [--results FILE]\n";
+               "[--device cpu|cuda] [--cuda-device N] [--tp 1|2|4] [--quick] [--results FILE]\n";
 }
 
 std::vector<std::int32_t> row_tokens(const std::vector<std::int32_t>& packed, int row, int length) {
   return std::vector<std::int32_t>(packed.begin() + static_cast<std::ptrdiff_t>(row * length),
                                    packed.begin() + static_cast<std::ptrdiff_t>((row + 1) * length));
+}
+
+std::vector<float> run_engine_logits(gpt2::InferenceEngine& engine,
+                                    const std::vector<std::vector<std::int32_t>>& rows, bool decode_one,
+                                    bool use_cache) {
+  const int batch = static_cast<int>(rows.size());
+  const int seq = decode_one ? 1 : static_cast<int>(rows[0].size());
+  const int vocab = engine.config().vocab_size;
+  std::vector<std::int32_t> packed(static_cast<std::size_t>(batch * seq));
+  for (int row = 0; row < batch; ++row) {
+    const std::vector<std::int32_t>& source = rows[static_cast<std::size_t>(row)];
+    const int offset = decode_one ? static_cast<int>(source.size()) - 1 : 0;
+    for (int column = 0; column < seq; ++column) {
+      packed[static_cast<std::size_t>(row * seq + column)] = source[static_cast<std::size_t>(offset + column)];
+    }
+  }
+  gpt2::Tensor ids(gpt2::Shape{batch, seq}, gpt2::DType::INT32, gpt2::Device::CPU);
+  ids.copy_from_host(packed.data(), packed.size() * sizeof(std::int32_t));
+  gpt2::Tensor logits(gpt2::Shape{batch, vocab}, gpt2::DType::FP32, engine.model().token_embedding().device());
+  gpt2::ForwardRequest request;
+  request.last_token_only = true;
+  engine.forward(ids, request, use_cache, logits);
+  std::vector<float> host(static_cast<std::size_t>(logits.numel()));
+  logits.copy_to_host(host.data(), logits.nbytes());
+  return host;
 }
 
 std::vector<float> run_logits(gpt2::GPT2Model& model, const gpt2::ParallelContext& parallel,
@@ -69,6 +94,7 @@ int main(int argc, char** argv) {
   std::string device_text = "cpu";
   std::string results_path;
   int cuda_device = 0;
+  int tensor_parallel = 1;
   bool quick = false;
   try {
     for (int index = 1; index < argc; ++index) {
@@ -89,6 +115,8 @@ int main(int argc, char** argv) {
         cuda_device = std::stoi(value());
       } else if (argument == "--results") {
         results_path = value();
+      } else if (argument == "--tp") {
+        tensor_parallel = std::stoi(value());
       } else if (argument == "--quick") {
         quick = true;
       } else if (argument == "--help") {
@@ -108,12 +136,29 @@ int main(int argc, char** argv) {
       throw std::runtime_error("generation reference revision or vocabulary does not match GPT-2 Small");
     }
     const gpt2::Device device = device_text == "cuda" ? gpt2::Device::CUDA : gpt2::Device::CPU;
-    gpt2::ParallelContext parallel(1, 0, cuda_device);
-    if (device == gpt2::Device::CUDA) {
-      parallel.bind_device();
+    if (tensor_parallel != 1 && tensor_parallel != 2 && tensor_parallel != 4) {
+      throw std::invalid_argument("tensor parallel size must be 1, 2, or 4");
     }
-    gpt2::InferenceEngine engine(gpt2::ModelConfig::gpt2_small(), gpt2::ParallelContext(1, 0, cuda_device));
-    const gpt2::LoadReport report = gpt2::WeightLoader(weights).load(engine.model(), parallel, device);
+    std::vector<int> devices;
+    if (tensor_parallel == 1) {
+      devices.push_back(cuda_device);
+      if (device == gpt2::Device::CUDA) {
+        gpt2::ParallelContext binder(1, 0, cuda_device);
+        binder.bind_device();
+      }
+    } else {
+      for (int rank = 0; rank < tensor_parallel; ++rank) {
+        devices.push_back(rank);
+      }
+    }
+    const gpt2::ModelConfig config = gpt2::ModelConfig::gpt2_small();
+    gpt2::InferenceEngine engine =
+        tensor_parallel == 1
+            ? gpt2::InferenceEngine(config, gpt2::ParallelContext(1, 0, cuda_device))
+            : gpt2::InferenceEngine(config, tensor_parallel, devices, device);
+    const gpt2::LoadReport report =
+        tensor_parallel == 1 ? gpt2::WeightLoader(weights).load(engine.model(), engine.parallel(), device)
+                             : engine.load_weights(weights, device);
     if (report.source_revision != reference.revision) {
       throw std::runtime_error("weight revision does not match the generation reference");
     }
@@ -124,6 +169,21 @@ int main(int argc, char** argv) {
     std::cout << "hf_uncached_checks " << reference.hf_uncached_checks << " hf_uncached_max_abs "
               << reference.hf_uncached_max_abs << '\n';
     std::cout << "device " << device_text << '\n';
+    std::cout << "tensor_parallel " << tensor_parallel << " local_heads "
+              << config.local_num_heads(tensor_parallel) << " local_hidden "
+              << config.local_hidden_size(tensor_parallel) << " local_intermediate "
+              << config.local_intermediate_size(tensor_parallel) << '\n';
+    std::cout << "devices";
+    for (int rank = 0; rank < tensor_parallel; ++rank) {
+      std::cout << ' ' << engine.device_ids()[static_cast<std::size_t>(rank)] << ':'
+                << engine.device_name(rank);
+    }
+    std::cout << '\n';
+    std::cout << "weight_bytes";
+    for (int rank = 0; rank < tensor_parallel; ++rank) {
+      std::cout << ' ' << engine.weight_bytes(rank);
+    }
+    std::cout << '\n';
 
     std::ofstream results;
     if (!results_path.empty()) {
@@ -207,15 +267,20 @@ int main(int argc, char** argv) {
 
       std::vector<std::vector<std::int32_t>> history = prompts;
       gpt2::KVCache cache(engine.model().config(), 1, item.batch);
-      if (item.gen_len > 0) {
+      if (tensor_parallel == 1 && item.gen_len > 0) {
         cache.allocate(device);
+      }
+      if (tensor_parallel > 1 && item.gen_len > 0) {
+        engine.reset_cache(item.batch);
       }
       for (int step = 0; step < item.gen_len; ++step) {
         const std::vector<float> got =
-            run_logits(engine.model(), parallel, history, &cache, step > 0);
+            tensor_parallel == 1 ? run_logits(engine.model(), engine.parallel(), history, &cache, step > 0)
+                                 : run_engine_logits(engine, history, step > 0, true);
         if (step == 0 && item.quick != 0) {
           const std::vector<float> uncached =
-              run_logits(engine.model(), parallel, history, nullptr, false);
+              tensor_parallel == 1 ? run_logits(engine.model(), engine.parallel(), history, nullptr, false)
+                                   : run_engine_logits(engine, history, false, false);
           const gpt2::LogitStats self =
               gpt2::compare_logits(got.data(), uncached.data(), reference.vocab);
           std::cout << item.id << " cached_vs_uncached max_abs " << self.max_abs << " mean_abs "
@@ -258,10 +323,11 @@ int main(int argc, char** argv) {
           }
           history[static_cast<std::size_t>(row)].push_back(expected);
         }
-        if (cache.tokens_cached() != item.prompt_len + step) {
+        const int cached_tokens =
+            tensor_parallel == 1 ? cache.tokens_cached() : engine.cache_tokens();
+        if (cached_tokens != item.prompt_len + step) {
           ++case_failures;
-          std::cout << item.id << " cache length " << cache.tokens_cached() << " after step " << step
-                    << '\n';
+          std::cout << item.id << " cache length " << cached_tokens << " after step " << step << '\n';
         }
       }
       if (case_failures != 0) {
@@ -276,7 +342,9 @@ int main(int argc, char** argv) {
               << sequences_exact << " failed " << failed << '\n';
     std::cout << "summary max_abs " << worst_abs << " max_mean_abs " << worst_mean << " max_rel "
               << worst_rel << " max_rmse " << worst_rmse << '\n';
-    std::cout << "summary revision " << reference.revision << " device " << device_text << '\n';
+    std::cout << "summary revision " << reference.revision << " device " << device_text
+              << " tensor_parallel " << tensor_parallel << " collectives " << engine.collective_count()
+              << '\n';
     if (cases_run == 0 || failed != 0 || sequences_exact != cases_run) {
       return 1;
     }

@@ -1,6 +1,6 @@
 # Architecture
 
-This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. Phase 3 runs a single-device forward pass. Phase 4 fills the KV cache and generates tokens on one device. Multi-GPU execution is still a later phase.
+This document records the component boundaries and the tensor rules the three of us will share. Phase 1 can load weights. Phase 2 can run the individual math primitives. Phase 3 runs a single-device forward pass. Phase 4 fills the KV cache and generates tokens on one device. Tensor-parallel execution is in [tensor_parallelism.md](tensor_parallelism.md).
 
 ## Implemented in Phase 0
 
@@ -49,7 +49,7 @@ The CUDA forward path was validated on a VALAR Tesla T4 on December 2, 2026. The
 | 3 | Single-GPU forward. Validated on VALAR, including the pretrained CUDA logits. |
 | 4 | Prefill, autoregressive decode, KV cache, greedy and temperature sampling. Validated on a VALAR Tesla T4 on December 6, 2026. |
 | 5 | Token-by-token comparison with Hugging Face. The reference and the CPU checks are local. The CUDA comparison runs on VALAR. |
-| 6 | Megatron-style tensor parallelism and NCCL. |
+| 6 | Megatron-style tensor parallelism and NCCL. Host checks are local. GPU checks run on VALAR. See [tensor_parallelism.md](tensor_parallelism.md). |
 | 7 | Prefill throughput, decode latency, and an Nsight Systems trace of all-reduce. |
 | 8 | Report and final cleanup. |
 
@@ -153,31 +153,7 @@ Each of K and V is one buffer:
 
 ## Tensor parallelism (Phase 6)
 
-Supported widths are only 1, 2, and 4. For GPT-2 Small that is 12, 6, or 3 local heads, and a feed-forward width of 3072, 1536, or 768. The residual hidden size stays 768 on every rank. It does not have to be divided by the tensor-parallel size. Vocabulary size 50257 is not divisible by 2 or 4, so the first design replicates token embeddings, position embeddings, the final LayerNorm, and the tied LM head. There is no vocabulary parallelism unless we change this decision later.
-
-Attention:
-
-- Column-parallel Q, K, and V. Each rank holds `local_heads` slices of each matrix, split by head. Do not cut the fused `[Q | K | V]` axis into equal contiguous chunks; that mixes the tail of Q with the start of K.
-- Scores, causal softmax, and the attention output for those heads stay local. No NCCL call inside the head loop.
-- Row-parallel attention projection. Each rank holds columns of `attn_proj` that match its heads (`[hidden, hidden / tp]`).
-- One `allreduce` sums the partial projection across ranks.
-
-Feed-forward:
-
-- Column-parallel first linear, local shape `[intermediate / tp, hidden]`, then GELU on the local activations.
-- Row-parallel second linear, local shape `[hidden, intermediate / tp]`.
-- One `allreduce` sums the partial outputs.
-
-That is two all-reduces per layer: one after attention, one after the feed-forward block. Twelve layers make 24 all-reduces per token. The payload of each all-reduce is the full activation `[batch, seq, hidden]`, not a per-head shard.
-
-Biases:
-
-- Column-parallel biases are sharded like the outputs and added before GELU or before attention.
-- Row-parallel biases are full `hidden` vectors. Add them once, after the all-reduce, not inside the partial GEMM. Adding them on every rank would scale the bias by the tensor-parallel size.
-
-When `tensor_parallel_size == 1`, skip NCCL entirely. `allreduce_fp32` already returns without touching the buffer in that case. The build flag `GPT2_ENABLE_NCCL` stays off for single-GPU work. Phase 6 may turn it on; a multi-GPU all-reduce today throws rather than reporting success.
-
-Planned launch style, to be confirmed on VALAR: one process, one thread per GPU, single-node NCCL (`ncclCommInitAll` or an equivalent unique-id init). MPI is not part of the stack. If the cluster NCCL build requires MPI, we will revisit this before writing the communicator setup.
+The implemented split, NCCL scheduling, local KV cache, and VALAR commands are in [tensor_parallelism.md](tensor_parallelism.md). `GPT2Model::forward` and `WeightLoader::load` still reject a tensor-parallel size other than 1. Sizes 2 and 4 go through `TensorParallelSession`. `ParallelContext::allreduce_fp32` remains a no-op at size 1 and an error otherwise, because one buffer cannot be a multi-GPU collective.
 
 ## When tensor parallelism may stop helping
 

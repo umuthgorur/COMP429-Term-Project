@@ -36,6 +36,8 @@ struct ModelConfig {
 
   int local_num_heads(int tensor_parallel_size) const;
   int local_intermediate_size(int tensor_parallel_size) const;
+  // local_num_heads * head_dim. This is hidden_size / TP when the model is valid.
+  int local_hidden_size(int tensor_parallel_size) const;
 };
 
 // Project requirement: only these widths are supported.

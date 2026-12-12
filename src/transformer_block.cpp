@@ -40,8 +40,8 @@ const TransformerBlockWeights& TransformerBlock::weights() const {
   return weights_;
 }
 
-void TransformerBlock::set_weights(TransformerBlockWeights weights) {
-  validate_block_weights(config_, weights, layer_index_);
+void TransformerBlock::set_weights(TransformerBlockWeights weights, int tensor_parallel_size) {
+  validate_block_weights(config_, weights, layer_index_, tensor_parallel_size);
   weights_ = std::move(weights);
   has_weights_ = true;
 }

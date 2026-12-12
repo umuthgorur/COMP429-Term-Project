@@ -1,3 +1,4 @@
+#include "gpt2/inference_engine.hpp"
 #include "gpt2/model.hpp"
 #include "gpt2/parallel_context.hpp"
 #include "gpt2/weight_loader.hpp"
@@ -19,7 +20,7 @@ namespace {
 
 void usage() {
   std::cerr << "usage: gpt2_forward --weights DIR --device cpu|cuda --tokens ID,ID "
-               "[--topk N] [--time] [--last-token] [--cuda-device N]\n";
+               "[--topk N] [--time] [--last-token] [--cuda-device N] [--tp 1|2|4]\n";
 }
 
 std::vector<std::int32_t> parse_tokens(const std::string& text) {
@@ -61,6 +62,7 @@ int main(int argc, char** argv) {
   std::string token_text;
   int topk = 5;
   int cuda_device = 0;
+  int tensor_parallel = 1;
   bool time = false;
   bool last_token = false;
   try {
@@ -82,6 +84,8 @@ int main(int argc, char** argv) {
         topk = std::stoi(value(argument));
       } else if (argument == "--cuda-device") {
         cuda_device = std::stoi(value(argument));
+      } else if (argument == "--tp") {
+        tensor_parallel = std::stoi(value(argument));
       } else if (argument == "--time") {
         time = true;
       } else if (argument == "--last-token") {
@@ -101,6 +105,64 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("topk must be positive");
     }
     const gpt2::Device device = device_text == "cuda" ? gpt2::Device::CUDA : gpt2::Device::CPU;
+    if (tensor_parallel != 1 && tensor_parallel != 2 && tensor_parallel != 4) {
+      throw std::invalid_argument("tensor parallel size must be 1, 2, or 4");
+    }
+    if (tensor_parallel > 1) {
+      std::vector<int> devices(static_cast<std::size_t>(tensor_parallel));
+      for (int rank = 0; rank < tensor_parallel; ++rank) {
+        devices[static_cast<std::size_t>(rank)] = rank;
+      }
+      gpt2::ModelConfig config = gpt2::ModelConfig::gpt2_small();
+      gpt2::InferenceEngine engine(config, tensor_parallel, devices, device);
+      const gpt2::LoadReport report = engine.load_weights(weights, device);
+      const std::vector<std::int32_t> tokens = parse_tokens(token_text);
+      gpt2::Tensor input(gpt2::Shape{1, static_cast<std::int64_t>(tokens.size())}, gpt2::DType::INT32,
+                         gpt2::Device::CPU);
+      input.copy_from_host(tokens.data(), tokens.size() * sizeof(std::int32_t));
+      gpt2::ForwardRequest request;
+      request.last_token_only = last_token;
+      gpt2::Tensor logits =
+          last_token ? gpt2::Tensor(gpt2::Shape{1, config.vocab_size}, gpt2::DType::FP32, device)
+                     : gpt2::Tensor(gpt2::Shape{1, static_cast<std::int64_t>(tokens.size()), config.vocab_size},
+                                    gpt2::DType::FP32, device);
+      engine.forward(input, request, false, logits);
+      std::vector<float> host(static_cast<std::size_t>(logits.numel()));
+      logits.copy_to_host(host.data(), logits.nbytes());
+      const std::vector<float> last(host.end() - config.vocab_size, host.end());
+      std::vector<int> order(static_cast<std::size_t>(config.vocab_size));
+      for (int id = 0; id < config.vocab_size; ++id) {
+        order[static_cast<std::size_t>(id)] = id;
+      }
+      const int shown = std::min(topk, config.vocab_size);
+      std::partial_sort(order.begin(), order.begin() + shown, order.end(), [&](int left, int right) {
+        const float a = last[static_cast<std::size_t>(left)];
+        const float b = last[static_cast<std::size_t>(right)];
+        if (a != b) {
+          return a > b;
+        }
+        return left < right;
+      });
+      std::cout << "source_revision " << report.source_revision << '\n';
+      std::cout << "tensor_parallel " << tensor_parallel << " local_heads "
+                << config.local_num_heads(tensor_parallel) << " local_hidden "
+                << config.local_hidden_size(tensor_parallel) << " local_intermediate "
+                << config.local_intermediate_size(tensor_parallel) << '\n';
+      std::cout << "devices";
+      for (int rank = 0; rank < tensor_parallel; ++rank) {
+        std::cout << ' ' << devices[static_cast<std::size_t>(rank)] << ':' << engine.device_name(rank);
+      }
+      std::cout << "\nweight_bytes";
+      for (int rank = 0; rank < tensor_parallel; ++rank) {
+        std::cout << ' ' << engine.weight_bytes(rank);
+      }
+      std::cout << "\ncollectives " << engine.collective_count() << '\n';
+      for (int rank = 0; rank < shown; ++rank) {
+        const int id = order[static_cast<std::size_t>(rank)];
+        std::cout << "top " << rank << " id " << id << " logit " << last[static_cast<std::size_t>(id)] << '\n';
+      }
+      return 0;
+    }
     gpt2::ParallelContext parallel(1, 0, cuda_device);
     if (device == gpt2::Device::CUDA) {
       parallel.bind_device();

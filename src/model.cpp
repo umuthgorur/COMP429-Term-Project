@@ -116,6 +116,41 @@ void GPT2Model::adopt_loaded_weights(ModelWeights weights) {
   has_weights_ = true;
 }
 
+void GPT2Model::adopt_sharded_weights(ModelWeights weights, int tensor_parallel_size) {
+  config_.validate(tensor_parallel_size);
+  if (static_cast<int>(weights.blocks.size()) != config_.num_layers) {
+    throw std::runtime_error("weights: block weight count does not match num_layers");
+  }
+  const Device device = weights.token_embedding.device();
+  auto same_device = [&](const Tensor& tensor, const char* name) {
+    if (tensor.data() == nullptr || tensor.device() != device) {
+      throw std::runtime_error(std::string("weights: ") + name + " is missing or on another device");
+    }
+  };
+  same_device(weights.token_embedding, "wte");
+  same_device(weights.position_embedding, "wpe");
+  same_device(weights.final_ln_weight, "ln_f.weight");
+  same_device(weights.final_ln_bias, "ln_f.bias");
+  for (int layer = 0; layer < config_.num_layers; ++layer) {
+    validate_block_weights(config_, weights.blocks[static_cast<std::size_t>(layer)], layer,
+                           tensor_parallel_size);
+    const TransformerBlockWeights& block = weights.blocks[static_cast<std::size_t>(layer)];
+    same_device(block.q_weight, "q.weight");
+    same_device(block.attn_proj_weight, "attn_proj.weight");
+    same_device(block.fc_weight, "fc.weight");
+    same_device(block.proj_weight, "proj.weight");
+  }
+  token_embedding_ = std::move(weights.token_embedding);
+  position_embedding_ = std::move(weights.position_embedding);
+  final_ln_weight_ = std::move(weights.final_ln_weight);
+  final_ln_bias_ = std::move(weights.final_ln_bias);
+  for (int layer = 0; layer < config_.num_layers; ++layer) {
+    blocks_[static_cast<std::size_t>(layer)].set_weights(
+        std::move(weights.blocks[static_cast<std::size_t>(layer)]), tensor_parallel_size);
+  }
+  has_weights_ = true;
+}
+
 void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids, KVCache* cache,
                         Tensor& logits) const {
   forward(parallel, input_ids, ForwardRequest{}, cache, logits);

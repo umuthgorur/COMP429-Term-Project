@@ -14,7 +14,7 @@ void usage() {
   std::cerr
       << "usage: gpt2_generate --weights DIR --device cpu|cuda --tokens ID,ID "
          "[--max-new-tokens N] [--greedy | --temperature T] [--seed N] "
-         "[--eos ID] [--no-eos] [--time] [--cuda-device N]\n";
+         "[--eos ID] [--no-eos] [--time] [--cuda-device N] [--tp 1|2|4]\n";
 }
 
 std::vector<int> parse_tokens(const std::string& text) {
@@ -46,6 +46,7 @@ int main(int argc, char** argv) {
   std::string token_text;
   int max_new = 20;
   int cuda_device = 0;
+  int tensor_parallel = 1;
   int eos = 50256;
   bool greedy = true;
   bool saw_temperature = false;
@@ -86,6 +87,8 @@ int main(int argc, char** argv) {
         time = true;
       } else if (argument == "--cuda-device") {
         cuda_device = std::stoi(value(argument));
+      } else if (argument == "--tp") {
+        tensor_parallel = std::stoi(value(argument));
       } else if (argument == "--help") {
         usage();
         return 0;
@@ -98,13 +101,25 @@ int main(int argc, char** argv) {
       return 2;
     }
     const gpt2::Device device = device_text == "cuda" ? gpt2::Device::CUDA : gpt2::Device::CPU;
-    gpt2::ParallelContext parallel(1, 0, cuda_device);
-    if (device == gpt2::Device::CUDA) {
-      parallel.bind_device();
+    if (tensor_parallel != 1 && tensor_parallel != 2 && tensor_parallel != 4) {
+      throw std::invalid_argument("tensor parallel size must be 1, 2, or 4");
     }
-    gpt2::InferenceEngine engine(gpt2::ModelConfig::gpt2_small(), std::move(parallel));
-    const gpt2::LoadReport report =
-        gpt2::WeightLoader(weights).load(engine.model(), engine.parallel(), device);
+    std::vector<int> devices(static_cast<std::size_t>(tensor_parallel));
+    for (int rank = 0; rank < tensor_parallel; ++rank) {
+      devices[static_cast<std::size_t>(rank)] = tensor_parallel == 1 ? cuda_device : rank;
+    }
+    if (tensor_parallel == 1 && device == gpt2::Device::CUDA) {
+      gpt2::ParallelContext binder(1, 0, cuda_device);
+      binder.bind_device();
+    }
+    const gpt2::ModelConfig config = gpt2::ModelConfig::gpt2_small();
+    gpt2::InferenceEngine engine =
+        tensor_parallel == 1
+            ? gpt2::InferenceEngine(config, gpt2::ParallelContext(1, 0, cuda_device))
+            : gpt2::InferenceEngine(config, tensor_parallel, devices, device);
+    const gpt2::LoadReport report = tensor_parallel == 1
+                                        ? gpt2::WeightLoader(weights).load(engine.model(), engine.parallel(), device)
+                                        : engine.load_weights(weights, device);
     gpt2::GenerateRequest request;
     request.prompt_token_ids = parse_tokens(token_text);
     request.max_new_tokens = max_new;
@@ -116,6 +131,21 @@ int main(int argc, char** argv) {
     const gpt2::GenerateResult result = engine.generate(request);
     std::cout << "source_revision " << report.source_revision << '\n';
     std::cout << "device " << device_text << '\n';
+    std::cout << "tensor_parallel " << tensor_parallel << " local_heads "
+              << config.local_num_heads(tensor_parallel) << " local_hidden "
+              << config.local_hidden_size(tensor_parallel) << " local_intermediate "
+              << config.local_intermediate_size(tensor_parallel) << '\n';
+    std::cout << "devices";
+    for (int rank = 0; rank < tensor_parallel; ++rank) {
+      std::cout << ' ' << engine.device_ids()[static_cast<std::size_t>(rank)] << ':'
+                << engine.device_name(rank);
+    }
+    std::cout << '\n';
+    std::cout << "weight_bytes";
+    for (int rank = 0; rank < tensor_parallel; ++rank) {
+      std::cout << ' ' << engine.weight_bytes(rank);
+    }
+    std::cout << '\n';
     std::cout << "prompt";
     for (int token : request.prompt_token_ids) {
       std::cout << ' ' << token;
@@ -131,6 +161,14 @@ int main(int argc, char** argv) {
     std::cout << "stop_reason " << result.stop_reason << '\n';
     std::cout << "cache_capacity " << result.cache_capacity << '\n';
     std::cout << "cache_tokens " << result.cache_tokens << '\n';
+    std::cout << "collectives " << engine.collective_count() << '\n';
+    if (result.cache_tokens > 0) {
+      std::cout << "cache_bytes";
+      for (int rank = 0; rank < tensor_parallel; ++rank) {
+        std::cout << ' ' << engine.cache_bytes(rank);
+      }
+      std::cout << '\n';
+    }
     if (saw_temperature) {
       std::cout << "temperature " << temperature << '\n';
       std::cout << "seed " << seed << '\n';

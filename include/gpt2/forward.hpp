@@ -40,8 +40,12 @@ class ForwardWorkspace {
   // score_columns < 0 sizes the score buffer as [batch, heads, seq, seq].
   // A positive value sizes it as [batch, heads, seq, score_columns] so a
   // one-token decode can reuse a capacity-wide row across growing cache lengths.
+  // local_heads and local_intermediate below 0 mean the full model widths.
+  // Tensor-parallel ranks pass the sharded widths. Q, K, V, and the merged
+  // heads then use local_heads * head_dim, not the residual hidden size.
   void prepare(const ModelConfig& config, std::int64_t batch, std::int64_t seq, Device device,
-               bool last_token_only, std::int64_t score_columns = -1);
+               bool last_token_only, std::int64_t score_columns = -1, int local_heads = -1,
+               int local_intermediate = -1);
   void set_stream(void* stream) { stream_ = stream; }
   void* stream() const { return stream_; }
   CublasHandle* handle();
@@ -75,6 +79,8 @@ class ForwardWorkspace {
   std::int64_t seq_ = 0;
   bool last_token_only_ = false;
   std::int64_t score_columns_ = 0;
+  int local_heads_ = 0;
+  int local_intermediate_ = 0;
   void* stream_ = nullptr;
   std::unique_ptr<CublasHandle> cublas_;
 };
