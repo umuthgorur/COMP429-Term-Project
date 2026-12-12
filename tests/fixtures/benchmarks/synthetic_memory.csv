@@ -1,0 +1,4 @@
+timestamp,hostname,gpu_name,device,tp_size,rank,batch_size,prompt_length,weight_bytes,kv_cache_bytes,workspace_bytes,tracked_bytes,theoretical_kv_bytes,cache_capacity,dataset
+2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,cpu,1,0,1,16,1000,720,100,1820,720,1024,synthetic
+2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,cpu,2,0,1,16,600,360,80,1040,360,1024,synthetic
+2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,cpu,2,1,1,16,600,360,80,1040,360,1024,synthetic

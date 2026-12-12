@@ -4,10 +4,12 @@
 #include "gpt2/forward.hpp"
 #include "gpt2/kv_cache.hpp"
 #include "gpt2/ops.hpp"
+#include "gpt2/nvtx.hpp"
 #include "gpt2/parallel_context.hpp"
 #include "gpt2/shard.hpp"
 #include "gpt2/weight_loader.hpp"
 
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -404,23 +406,38 @@ void TensorParallelSession::forward(const Tensor& input_ids, const ForwardReques
     }
 
     for (int layer = 0; layer < config.num_layers; ++layer) {
-      for (int rank = 0; rank < tp; ++rank) {
-        impl_->group.bind(rank);
-        RankSlot& slot = impl_->ranks[static_cast<std::size_t>(rank)];
-        const TransformerBlock& block = slot.model.blocks()[static_cast<std::size_t>(layer)];
-        KVCache* cache = use_cache ? slot.cache.get() : nullptr;
-        layer_norm(read_float(slot.workspace.state), read_float(block.weights().ln1_weight),
-                   read_float(block.weights().ln1_bias), write_float(slot.workspace.norm), tokens, hidden,
-                   config.layer_norm_eps, device, slot.workspace.stream());
-        block.attention().forward(slot.context, slot.workspace.norm, block.weights(), cache,
-                                  slot.workspace.proj, slot.workspace);
+#if defined(GPT2_HAS_NVTX)
+      char layer_label[64];
+      std::snprintf(layer_label, sizeof(layer_label), "transformer_layer_%d", layer);
+      NvtxRange layer_range(layer_label);
+#endif
+      {
+#if defined(GPT2_HAS_NVTX)
+        NvtxRange attention_range("attention");
+#endif
+        for (int rank = 0; rank < tp; ++rank) {
+          impl_->group.bind(rank);
+          RankSlot& slot = impl_->ranks[static_cast<std::size_t>(rank)];
+          const TransformerBlock& block = slot.model.blocks()[static_cast<std::size_t>(layer)];
+          KVCache* cache = use_cache ? slot.cache.get() : nullptr;
+          layer_norm(read_float(slot.workspace.state), read_float(block.weights().ln1_weight),
+                     read_float(block.weights().ln1_bias), write_float(slot.workspace.norm), tokens, hidden,
+                     config.layer_norm_eps, device, slot.workspace.stream());
+          block.attention().forward(slot.context, slot.workspace.norm, block.weights(), cache,
+                                    slot.workspace.proj, slot.workspace);
+        }
       }
       std::vector<float*> partials(static_cast<std::size_t>(tp));
-      for (int rank = 0; rank < tp; ++rank) {
-        partials[static_cast<std::size_t>(rank)] =
-            write_float(impl_->ranks[static_cast<std::size_t>(rank)].workspace.proj);
+      {
+#if defined(GPT2_HAS_NVTX)
+        NvtxRange attention_reduce("attention_allreduce");
+#endif
+        for (int rank = 0; rank < tp; ++rank) {
+          partials[static_cast<std::size_t>(rank)] =
+              write_float(impl_->ranks[static_cast<std::size_t>(rank)].workspace.proj);
+        }
+        impl_->group.allreduce_sum(partials, static_cast<std::size_t>(hidden_count), device);
       }
-      impl_->group.allreduce_sum(partials, static_cast<std::size_t>(hidden_count), device);
       for (int rank = 0; rank < tp; ++rank) {
         impl_->group.bind(rank);
         RankSlot& slot = impl_->ranks[static_cast<std::size_t>(rank)];
@@ -435,14 +452,24 @@ void TensorParallelSession::forward(const Tensor& input_ids, const ForwardReques
         layer_norm(read_float(slot.workspace.state), read_float(weights.ln2_weight),
                    read_float(weights.ln2_bias), write_float(slot.workspace.norm), tokens, hidden,
                    config.layer_norm_eps, device, slot.workspace.stream());
-        slot.model.blocks()[static_cast<std::size_t>(layer)].feed_forward().forward(
-            slot.context, slot.workspace.norm, weights, slot.workspace.proj, slot.workspace);
+        {
+#if defined(GPT2_HAS_NVTX)
+          NvtxRange feed_forward_range("feed_forward");
+#endif
+          slot.model.blocks()[static_cast<std::size_t>(layer)].feed_forward().forward(
+              slot.context, slot.workspace.norm, weights, slot.workspace.proj, slot.workspace);
+        }
       }
-      for (int rank = 0; rank < tp; ++rank) {
-        partials[static_cast<std::size_t>(rank)] =
-            write_float(impl_->ranks[static_cast<std::size_t>(rank)].workspace.proj);
+      {
+#if defined(GPT2_HAS_NVTX)
+        NvtxRange ffn_reduce("ffn_allreduce");
+#endif
+        for (int rank = 0; rank < tp; ++rank) {
+          partials[static_cast<std::size_t>(rank)] =
+              write_float(impl_->ranks[static_cast<std::size_t>(rank)].workspace.proj);
+        }
+        impl_->group.allreduce_sum(partials, static_cast<std::size_t>(hidden_count), device);
       }
-      impl_->group.allreduce_sum(partials, static_cast<std::size_t>(hidden_count), device);
       for (int rank = 0; rank < tp; ++rank) {
         impl_->group.bind(rank);
         RankSlot& slot = impl_->ranks[static_cast<std::size_t>(rank)];
@@ -470,8 +497,13 @@ void TensorParallelSession::forward(const Tensor& input_ids, const ForwardReques
       hidden_state = read_float(root.workspace.gathered);
       rows = batch;
     }
-    linear(rows, hidden, config.vocab_size, hidden_state, read_float(root.model.token_embedding()),
-           write_float(logits), 1.f, 0.f, device, root.workspace.handle(), root.workspace.stream());
+    {
+#if defined(GPT2_HAS_NVTX)
+      NvtxRange lm_head_range("lm_head");
+#endif
+      linear(rows, hidden, config.vocab_size, hidden_state, read_float(root.model.token_embedding()),
+             write_float(logits), 1.f, 0.f, device, root.workspace.handle(), root.workspace.stream());
+    }
     if (use_cache) {
       const int committed = cache_length + static_cast<int>(seq);
       for (RankSlot& slot : impl_->ranks) {
@@ -493,6 +525,28 @@ void TensorParallelSession::forward(const Tensor& input_ids, const ForwardReques
 std::uint64_t TensorParallelSession::collective_count() const { return impl_->group.collective_count(); }
 
 void TensorParallelSession::reset_collective_count() { impl_->group.reset_collective_count(); }
+
+void TensorParallelSession::synchronize() const {
+#if defined(GPT2_HAS_CUDA)
+  if (impl_->device != Device::CUDA) {
+    return;
+  }
+  for (int rank = 0; rank < size(); ++rank) {
+    impl_->group.bind(rank);
+    void* stream = impl_->group.stream(rank);
+    if (stream == nullptr) {
+      GPT2_CUDA_CHECK(cudaDeviceSynchronize());
+    } else {
+      GPT2_CUDA_CHECK(cudaStreamSynchronize(static_cast<cudaStream_t>(stream)));
+    }
+  }
+#endif
+}
+
+std::size_t TensorParallelSession::workspace_bytes(int rank) const {
+  check_rank(rank, size());
+  return impl_->ranks[static_cast<std::size_t>(rank)].workspace.nbytes();
+}
 
 std::size_t TensorParallelSession::weight_bytes(int rank) const {
   const GPT2Model& ranked = model(rank);

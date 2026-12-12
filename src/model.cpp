@@ -3,6 +3,7 @@
 #include "gpt2/checked_arith.hpp"
 #include "gpt2/errors.hpp"
 #include "gpt2/kv_cache.hpp"
+#include "gpt2/nvtx.hpp"
 #include "gpt2/ops.hpp"
 #include "gpt2/parallel_context.hpp"
 #include "gpt2/tensor.hpp"
@@ -279,9 +280,14 @@ void GPT2Model::forward(const ParallelContext& parallel, const Tensor& input_ids
       hidden = static_cast<const float*>(workspace_.gathered.data());
       rows = batch;
     }
-    linear(rows, config_.hidden_size, config_.vocab_size, hidden,
-           static_cast<const float*>(token_embedding_.data()), static_cast<float*>(logits.data()),
-           1.f, 0.f, device, workspace_.handle(), workspace_.stream());
+    {
+#if defined(GPT2_HAS_NVTX)
+      NvtxRange lm_head_range("lm_head");
+#endif
+      linear(rows, config_.hidden_size, config_.vocab_size, hidden,
+             static_cast<const float*>(token_embedding_.data()), static_cast<float*>(logits.data()),
+             1.f, 0.f, device, workspace_.handle(), workspace_.stream());
+    }
     if (cache != nullptr) {
       cache->commit(cache_length + static_cast<int>(seq));
     }

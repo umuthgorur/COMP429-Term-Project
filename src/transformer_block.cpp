@@ -4,6 +4,7 @@
 #include "gpt2/errors.hpp"
 #include "gpt2/forward.hpp"
 #include "gpt2/kv_cache.hpp"
+#include "gpt2/nvtx.hpp"
 #include "gpt2/ops.hpp"
 #include "gpt2/parallel_context.hpp"
 #include "gpt2/tensor.hpp"
@@ -74,13 +75,23 @@ void TransformerBlock::forward(const ParallelContext& parallel, const Tensor& x,
   layer_norm(read_float(x), read_float(weights_.ln1_weight), read_float(weights_.ln1_bias),
              write_float(workspace.norm), tokens, hidden, config_.layer_norm_eps, device,
              workspace.stream());
-  attention_.forward(parallel, workspace.norm, weights_, cache, workspace.proj, workspace);
+  {
+#if defined(GPT2_HAS_NVTX)
+    NvtxRange attention_range("attention");
+#endif
+    attention_.forward(parallel, workspace.norm, weights_, cache, workspace.proj, workspace);
+  }
   add_residual(read_float(x), read_float(workspace.proj), write_float(y), hidden_count, device,
                workspace.stream());
   layer_norm(read_float(y), read_float(weights_.ln2_weight), read_float(weights_.ln2_bias),
              write_float(workspace.norm), tokens, hidden, config_.layer_norm_eps, device,
              workspace.stream());
-  feed_forward_.forward(parallel, workspace.norm, weights_, workspace.proj, workspace);
+  {
+#if defined(GPT2_HAS_NVTX)
+    NvtxRange feed_forward_range("feed_forward");
+#endif
+    feed_forward_.forward(parallel, workspace.norm, weights_, workspace.proj, workspace);
+  }
   add_residual(read_float(y), read_float(workspace.proj), write_float(y), hidden_count, device,
                workspace.stream());
 }

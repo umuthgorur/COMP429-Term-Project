@@ -50,7 +50,7 @@ The CUDA forward path was validated on a VALAR Tesla T4 on December 2, 2026. The
 | 4 | Prefill, autoregressive decode, KV cache, greedy and temperature sampling. Validated on a VALAR Tesla T4 on December 6, 2026. |
 | 5 | Token-by-token comparison with Hugging Face. The reference and the CPU checks are local. The CUDA comparison runs on VALAR. |
 | 6 | Megatron-style tensor parallelism and NCCL. Host checks are local. GPU checks run on VALAR. See [tensor_parallelism.md](tensor_parallelism.md). |
-| 7 | Prefill throughput, decode latency, and an Nsight Systems trace of all-reduce. |
+| 7 | Benchmark executable, CSV output, and Nsight Systems scripts. GPU timings wait on VALAR. See [benchmarking.md](benchmarking.md). |
 | 8 | Report and final cleanup. |
 
 ## Phase 0 interface changes

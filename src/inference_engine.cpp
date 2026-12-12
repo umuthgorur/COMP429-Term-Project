@@ -2,11 +2,16 @@
 
 #include "gpt2/errors.hpp"
 #include "gpt2/forward.hpp"
+#include "gpt2/nvtx.hpp"
 #include "gpt2/ops.hpp"
 #include "gpt2/shard.hpp"
 #include "gpt2/tensor.hpp"
 #include "gpt2/tensor_parallel.hpp"
 #include "gpt2/weight_loader.hpp"
+
+#if defined(GPT2_HAS_CUDA)
+#include "gpt2/cuda_check.hpp"
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -212,6 +217,9 @@ GenerateResult InferenceEngine::generate_single(const GenerateRequest& request) 
   const auto prefill_start = std::chrono::steady_clock::now();
   model_.forward(parallel_, prompt_ids, forward, cache_.get(), logits);
   const auto sample_one = [&](std::uint64_t step) {
+#if defined(GPT2_HAS_NVTX)
+    NvtxRange sampling_range("sampling");
+#endif
     if (request.greedy) {
       greedy_sample(static_cast<const float*>(logits.data()),
                     static_cast<std::int32_t*>(sampled.data()), batch, config_.vocab_size, device,
@@ -335,6 +343,9 @@ GenerateResult InferenceEngine::generate_distributed(const GenerateRequest& requ
   const auto prefill_start = std::chrono::steady_clock::now();
   session_->forward(prompt_ids, forward, true, logits);
   const auto sample_one = [&](std::uint64_t step) {
+#if defined(GPT2_HAS_NVTX)
+    NvtxRange sampling_range("sampling");
+#endif
     if (request.greedy) {
       greedy_sample(static_cast<const float*>(logits.data()), static_cast<std::int32_t*>(sampled.data()),
                     batch, config_.vocab_size, device, nullptr);
@@ -433,6 +444,32 @@ void InferenceEngine::reset_collective_count() {
   if (session_) {
     session_->reset_collective_count();
   }
+}
+
+void InferenceEngine::synchronize() const {
+#if defined(GPT2_HAS_NVTX)
+  NvtxRange synchronization_range("synchronization");
+#endif
+  if (session_) {
+    session_->synchronize();
+    return;
+  }
+#if defined(GPT2_HAS_CUDA)
+  if (model_.has_weights() && model_.token_embedding().device() == Device::CUDA) {
+    parallel_.bind_device();
+    GPT2_CUDA_CHECK(cudaDeviceSynchronize());
+  }
+#endif
+}
+
+std::size_t InferenceEngine::workspace_bytes(int rank) const {
+  if (session_) {
+    return session_->workspace_bytes(rank);
+  }
+  if (rank != 0) {
+    throw std::invalid_argument("this engine has only rank 0");
+  }
+  return model_.workspace_bytes();
 }
 
 const std::vector<int>& InferenceEngine::device_ids() const { return device_ids_; }

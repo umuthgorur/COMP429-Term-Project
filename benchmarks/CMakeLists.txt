@@ -1,2 +1,2 @@
-# Phase 7 adds prefill-throughput and decode-latency executables here.
-# No benchmark target is built in Phase 0.
+add_executable(gpt2_benchmark ${CMAKE_SOURCE_DIR}/src/benchmark_main.cpp ${CMAKE_SOURCE_DIR}/src/benchmark.cpp)
+target_link_libraries(gpt2_benchmark PRIVATE gpt2)

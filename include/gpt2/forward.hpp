@@ -50,6 +50,9 @@ class ForwardWorkspace {
   void* stream() const { return stream_; }
   CublasHandle* handle();
 
+  // Sum of the scratch tensors currently allocated. Zero before prepare.
+  std::size_t nbytes() const;
+
   Device device() const { return device_; }
   std::int64_t batch() const { return batch_; }
   std::int64_t seq() const { return seq_; }

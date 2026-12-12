@@ -94,9 +94,14 @@ class InferenceEngine {
   int cache_tokens() const;
   std::uint64_t collective_count() const;
   void reset_collective_count();
+  // Benchmark barrier. The normal forward and generate paths do not call this.
+  // Multi-GPU: every rank's stream is synchronized only after this returns,
+  // which is after those launches were submitted.
+  void synchronize() const;
   const std::vector<int>& device_ids() const;
   std::size_t weight_bytes(int rank) const;
   std::size_t cache_bytes(int rank) const;
+  std::size_t workspace_bytes(int rank) const;
   std::string device_name(int rank) const;
 
  private:

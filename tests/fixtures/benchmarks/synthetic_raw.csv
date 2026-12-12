@@ -1,0 +1,9 @@
+run_id,timestamp,hostname,gpu_name,model_revision,device,tp_size,batch_size,prompt_length,decode_steps,iteration,seed,prefill_ms,prefill_tokens_per_sec,decode_total_ms,decode_latency_ms,decode_tokens_per_sec,generation_total_ms,generated_tokens,generation_tokens_per_sec,stop_reason,collective_count,decode_collective_count,generation_collective_count,correctness_status,status,error_message,git_commit,dataset
+synthetic_tp1_p16,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,1,1,16,4,0,1,100,160,320,80,12.5,200,4,20,max_tokens,0,0,0,passed,ok,,,synthetic
+synthetic_tp1_p16,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,1,1,16,4,1,1,100,160,320,80,12.5,200,4,20,max_tokens,0,0,0,passed,ok,,,synthetic
+synthetic_tp1_p16,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,1,1,16,4,2,1,,,,,,,,,,,,,passed,error,synthetic failure,,synthetic
+synthetic_tp2_p16,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,2,1,16,4,0,1,60,266.6666666666667,192,48,20.8333333333333,120,4,33.3333333333333,max_tokens,24,96,96,passed,ok,,,synthetic
+synthetic_tp2_p16,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,2,1,16,4,1,1,60,266.6666666666667,192,48,20.8333333333333,120,4,33.3333333333333,max_tokens,24,96,96,passed,ok,,,synthetic
+synthetic_tp1_p64,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,1,1,64,4,0,1,200,320,400,100,10,240,4,16.6666666666667,max_tokens,0,0,0,passed,ok,,,synthetic
+synthetic_tp2_p64,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,2,1,64,4,0,1,120,533.3333333333334,240,60,16.6666666666667,160,4,25,max_tokens,24,96,96,passed,ok,,,synthetic
+synthetic_tp1_b2,2026-01-01T00:00:00Z,synthetic-host,synthetic-gpu,synthetic,cpu,1,2,16,4,0,1,150,213.33333333333334,480,120,16.6666666666667,300,8,26.6666666666667,max_tokens,0,0,0,passed,ok,,,synthetic

@@ -217,5 +217,6 @@ With four visible devices, also run:
 - Vocabulary is not split. Embeddings and the LM head are replicated, and only rank 0 forms logits.
 - `WeightLoader::load` still refuses `tp != 1`. Distributed load goes through `InferenceEngine::load_weights`, which shards a temporary CPU model.
 - The single-buffer `ParallelContext::allreduce_fp32` is still a no-op at size 1 and an error otherwise.
+- Timing and Nsight Systems setup are in [benchmarking.md](benchmarking.md). A speedup is not a result until the VALAR correctness gates pass.
 - NCCL is single-process and single-node. Device ids must be unique inside the visible set.
 - Phase 7 timing and Nsight traces are not implemented. The collective counter is the only communication diagnostic, and it does not synchronize the device.

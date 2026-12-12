@@ -19,6 +19,9 @@ option(GPT2_ENABLE_CUDA
 option(GPT2_ENABLE_NCCL
   "Link NCCL for tensor-parallel communication. Required for CUDA TP=2 and TP=4."
   OFF)
+option(GPT2_ENABLE_NVTX
+  "Add NVTX ranges for Nsight Systems. OFF compiles the ranges to nothing."
+  OFF)
 set(GPT2_CUDA_ARCHITECTURES "" CACHE STRING
   "CUDA architectures used when CMAKE_CUDA_ARCHITECTURES is not set (example: 75 or 80;90)")
 
@@ -108,6 +111,7 @@ set(GPT2_SOURCES
   src/inference_engine.cpp
   src/shard.cpp
   src/tensor_parallel.cpp
+  src/nvtx.cpp
   src/device_info.cpp
   src/ops_cpu.cpp
 )
@@ -176,6 +180,30 @@ if(GPT2_ENABLE_NCCL)
   message(STATUS "NCCL library: ${NCCL_LIBRARY}")
 endif()
 
+if(GPT2_ENABLE_NVTX)
+  if(NOT GPT2_ENABLE_CUDA)
+    message(STATUS "NVTX requested without CUDA. Ranges stay empty.")
+  else()
+    find_path(NVTX_INCLUDE_DIR NAMES nvtx3/nvToolsExt.h nvToolsExt.h
+      HINTS ${CUDAToolkit_INCLUDE_DIRS} ${CUDAToolkit_ROOT}
+      PATH_SUFFIXES include)
+    if(NOT NVTX_INCLUDE_DIR)
+      message(WARNING
+        "GPT2_ENABLE_NVTX=ON but nvToolsExt.h was not found. Continuing without NVTX.")
+    else()
+      target_include_directories(gpt2 PUBLIC ${NVTX_INCLUDE_DIR})
+      target_compile_definitions(gpt2 PUBLIC GPT2_HAS_NVTX=1)
+      find_library(NVTX_LIBRARY NAMES nvToolsExt
+        HINTS ${CUDAToolkit_LIBRARY_DIR} ${CUDAToolkit_ROOT}
+        PATH_SUFFIXES lib lib64)
+      if(NVTX_LIBRARY)
+        target_link_libraries(gpt2 PUBLIC ${NVTX_LIBRARY})
+      endif()
+      message(STATUS "NVTX include: ${NVTX_INCLUDE_DIR}")
+    endif()
+  endif()
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_executable(gpt2_info src/main.cpp)
@@ -200,6 +228,7 @@ add_subdirectory(benchmarks)
 message(STATUS "comp429_gpt2")
 message(STATUS "  CUDA: ${GPT2_ENABLE_CUDA}")
 message(STATUS "  NCCL: ${GPT2_ENABLE_NCCL}")
+message(STATUS "  NVTX: ${GPT2_ENABLE_NVTX}")
 if(GPT2_ENABLE_CUDA)
   message(STATUS "  CUDA compiler: ${CMAKE_CUDA_COMPILER}")
   message(STATUS "  CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")

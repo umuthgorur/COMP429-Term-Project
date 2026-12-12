@@ -85,8 +85,12 @@ class TensorParallelSession {
 
   std::uint64_t collective_count() const;
   void reset_collective_count();
+  // Waits until work already submitted on every rank has finished.
+  // Call it only after the launching thread has returned from forward.
+  void synchronize() const;
   std::size_t weight_bytes(int rank) const;
   std::size_t cache_bytes(int rank) const;
+  std::size_t workspace_bytes(int rank) const;
   std::string device_name(int rank) const;
 
  private:

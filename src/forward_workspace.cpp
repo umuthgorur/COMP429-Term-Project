@@ -35,6 +35,17 @@ void assign_tensor(Tensor& tensor, Shape shape, DType dtype, Device device) {
 
 ForwardWorkspace::~ForwardWorkspace() = default;
 
+std::size_t ForwardWorkspace::nbytes() const {
+  const Tensor* tensors[] = {&state, &norm, &q,           &k,         &v,        &q_heads,
+                             &k_heads, &v_heads, &scores, &context,   &merged,   &proj,
+                             &ff,      &gathered, &device_tokens, &device_positions};
+  std::size_t total = 0;
+  for (const Tensor* tensor : tensors) {
+    total += tensor->nbytes();
+  }
+  return total;
+}
+
 ForwardWorkspace::ForwardWorkspace(ForwardWorkspace&&) noexcept = default;
 
 ForwardWorkspace& ForwardWorkspace::operator=(ForwardWorkspace&&) noexcept = default;

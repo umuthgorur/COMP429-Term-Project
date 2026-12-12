@@ -59,6 +59,8 @@ class GPT2Model {
   void forward(const ParallelContext& parallel, const Tensor& input_ids,
                const ForwardRequest& request, KVCache* cache, Tensor& logits) const;
 
+  std::size_t workspace_bytes() const { return workspace_.nbytes(); }
+
  private:
   const Tensor& require_embedding(const Tensor& tensor, const char* name) const;
 

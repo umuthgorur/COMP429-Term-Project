@@ -41,6 +41,10 @@ add_test(NAME forward_full COMMAND gpt2_test_forward_full --weights ${CMAKE_SOUR
   --reference ${CMAKE_SOURCE_DIR}/tests/fixtures/forward/pretrained.bin --device cpu)
 set_tests_properties(forward_full PROPERTIES DISABLED TRUE LABELS full)
 
+add_executable(gpt2_test_benchmark test_benchmark.cpp ${CMAKE_SOURCE_DIR}/src/benchmark.cpp)
+target_link_libraries(gpt2_test_benchmark PRIVATE gpt2)
+add_test(NAME benchmark COMMAND gpt2_test_benchmark)
+
 add_executable(gpt2_test_shard test_shard.cpp)
 target_link_libraries(gpt2_test_shard PRIVATE gpt2)
 target_include_directories(gpt2_test_shard PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
