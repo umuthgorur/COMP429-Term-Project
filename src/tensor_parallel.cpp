@@ -215,7 +215,7 @@ struct TensorParallelSession::Impl {
   Impl(ModelConfig config_in, std::vector<int> devices, Device device_in)
       : config(std::move(config_in)),
         device(device_in),
-        group(static_cast<int>(devices.size()), std::move(devices)) {}
+        group(static_cast<int>(devices.size()), devices) {}
 
   ModelConfig config;
   Device device = Device::CPU;

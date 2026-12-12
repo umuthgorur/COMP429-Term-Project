@@ -1,5 +1,6 @@
 #include "gpt2/inference_engine.hpp"
 #include "gpt2/tensor.hpp"
+#include "gpt2/tensor_parallel.hpp"
 
 #include "tiny_model.hpp"
 
@@ -120,6 +121,18 @@ int main(int argc, char** argv) {
     }
   }
   try {
+    const gpt2::ModelConfig tiny = gpt2_test::make_tiny_model(gpt2::Device::CPU).config();
+    const int session_widths[] = {2, 4};
+    for (int tp : session_widths) {
+      std::vector<int> devices(static_cast<std::size_t>(tp), 0);
+      gpt2::TensorParallelSession session(tiny, devices, gpt2::Device::CPU);
+      CHECK(session.size() == tp);
+      CHECK(static_cast<int>(session.devices().size()) == tp);
+      for (int rank = 0; rank < tp; ++rank) {
+        CHECK(session.devices()[static_cast<std::size_t>(rank)] == devices[static_cast<std::size_t>(rank)]);
+      }
+    }
+
     const gpt2::GPT2Model full = biased_model();
     const gpt2::ModelConfig config = full.config();
     gpt2::InferenceEngine reference = make_engine(config, 1, device);

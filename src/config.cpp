@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 namespace gpt2 {
 namespace {
@@ -22,7 +23,7 @@ bool is_supported_tensor_parallel_size(int tensor_parallel_size) {
 void require_supported_tensor_parallel_size(int tensor_parallel_size) {
   if (!is_supported_tensor_parallel_size(tensor_parallel_size)) {
     throw std::invalid_argument(
-        "tensor parallel size must be 1, 2, or 4");
+        "tensor parallel size must be 1, 2, or 4, got " + std::to_string(tensor_parallel_size));
   }
 }
 

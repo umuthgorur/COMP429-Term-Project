@@ -49,8 +49,10 @@ void test_rejected_parallel_sizes() {
     bool threw = false;
     try {
       config.validate(tensor_parallel_size);
-    } catch (const std::invalid_argument&) {
-      threw = true;
+    } catch (const std::invalid_argument& ex) {
+      const std::string message = ex.what();
+      threw = message.find("1, 2, or 4") != std::string::npos &&
+              message.find(std::to_string(tensor_parallel_size)) != std::string::npos;
     }
     CHECK(threw);
   }

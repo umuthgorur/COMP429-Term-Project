@@ -102,7 +102,8 @@ int main(int argc, char** argv) {
     }
     const gpt2::Device device = device_text == "cuda" ? gpt2::Device::CUDA : gpt2::Device::CPU;
     if (tensor_parallel != 1 && tensor_parallel != 2 && tensor_parallel != 4) {
-      throw std::invalid_argument("tensor parallel size must be 1, 2, or 4");
+      throw std::invalid_argument("tensor parallel size must be 1, 2, or 4, got " +
+                                  std::to_string(tensor_parallel));
     }
     std::vector<int> devices(static_cast<std::size_t>(tensor_parallel));
     for (int rank = 0; rank < tensor_parallel; ++rank) {
