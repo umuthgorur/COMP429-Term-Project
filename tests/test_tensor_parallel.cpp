@@ -130,7 +130,11 @@ int main(int argc, char** argv) {
     reference.reset_collective_count();
     CHECK(reference.collective_count() == 0);
 
-    for (int tp : {1, 2, 4}) {
+    // GCC 8 (bug 89957) destroys the temporary behind a braced range-for when
+    // the loop is inside a try block. The second iteration then sees a garbage
+    // size. A named array keeps the values alive.
+    const int widths[] = {1, 2, 4};
+    for (int tp : widths) {
       if (tp > max_tp) {
         continue;
       }

@@ -109,7 +109,9 @@ int main() {
     std::cout << '\n';
 
     std::cout << "Tensor parallel check\n";
-    for (int tensor_parallel_size : {1, 2, 4}) {
+    // Same GCC 8 braced range-for bug as tests/test_tensor_parallel.cpp.
+    const int widths[] = {1, 2, 4};
+    for (int tensor_parallel_size : widths) {
       config.validate(tensor_parallel_size);
       std::cout << "  tp=" << tensor_parallel_size
                 << "  local_heads=" << config.local_num_heads(tensor_parallel_size)
