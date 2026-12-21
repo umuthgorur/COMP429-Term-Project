@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="40" y="52" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#1c1c1c">Phase 5 logit error, as a fraction of its limit</text>
+  <text x="40" y="90" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#5c6570">VALAR, one Tesla T4. Historical run. Not a retest of the current revision.</text>
+
+  <!-- track width 900 px = 100% of limit. Bars use measured/limit. -->
+  <g font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">
+    <text x="40" y="180">Max absolute</text>
+    <text x="40" y="210" font-size="18" fill="#5c6570">0.000610352 / 5e-3</text>
+    <rect x="360" y="150" width="900" height="48" rx="6" fill="#f0f2f5"/>
+    <rect x="360" y="150" width="110" height="48" rx="6" fill="#a41034"/>
+    <text x="1280" y="182">12.2%</text>
+
+    <text x="40" y="300">Mean absolute</text>
+    <text x="40" y="330" font-size="18" fill="#5c6570">0.000503083 / 2e-3</text>
+    <rect x="360" y="270" width="900" height="48" rx="6" fill="#f0f2f5"/>
+    <rect x="360" y="270" width="226" height="48" rx="6" fill="#a41034"/>
+    <text x="1280" y="302">25.2%</text>
+
+    <text x="40" y="420">Max relative</text>
+    <text x="40" y="450" font-size="18" fill="#5c6570">7.70284e-06 / 1e-3</text>
+    <rect x="360" y="390" width="900" height="48" rx="6" fill="#f0f2f5"/>
+    <rect x="360" y="390" width="7" height="48" fill="#a41034"/>
+    <text x="1280" y="422">0.77%</text>
+
+    <text x="40" y="540">RMSE</text>
+    <text x="40" y="570" font-size="18" fill="#5c6570">0.000503547 / 2e-3</text>
+    <rect x="360" y="510" width="900" height="48" rx="6" fill="#f0f2f5"/>
+    <rect x="360" y="510" width="227" height="48" rx="6" fill="#a41034"/>
+    <text x="1280" y="542">25.2%</text>
+  </g>
+
+  <line x1="1260" y1="140" x2="1260" y2="570" stroke="#1f7a4d" stroke-width="3" stroke-dasharray="8 6"/>
+  <text x="40" y="650" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1f7a4d">Green tick is 100% of the acceptance limit. Every bar is inside it.</text>
+  <text x="40" y="700" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Also on that run: CTest 7/7 CPU and 13/13 overall; 8/8 cases; 37/37 tokens.</text>
+  <text x="40" y="770" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#8a5a00">No multi-GPU speedup is shown. Those measurements are not accepted yet.</text>
+</svg>

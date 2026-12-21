@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="80" y="64" font-family="Arial, Helvetica, sans-serif" font-size="28" fill="#5c6570">GPT-2 Small · pretrained · FP32</text>
+
+  <rect x="70" y="110" width="380" height="200" rx="16" fill="#f8e8ec" stroke="#a41034" stroke-width="3"/>
+  <text x="260" y="190" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700" fill="#1c1c1c">Input tokens</text>
+  <text x="260" y="236" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#5c6570">Integer ids</text>
+
+  <polygon points="470,190 530,210 470,230" fill="#a41034"/>
+  <line x1="450" y1="210" x2="530" y2="210" stroke="#a41034" stroke-width="4"/>
+
+  <rect x="550" y="90" width="500" height="240" rx="16" fill="#e7eef5" stroke="#1f4b73" stroke-width="3"/>
+  <text x="800" y="165" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700" fill="#1c1c1c">GPT-2 inference engine</text>
+  <text x="800" y="215" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1f4b73">C++17 · CUDA kernels · cuBLAS</text>
+  <text x="800" y="258" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1f4b73">KV cache · 1, 2, or 4 GPUs</text>
+
+  <line x1="1070" y1="210" x2="1150" y2="210" stroke="#a41034" stroke-width="4"/>
+  <polygon points="1150,190 1210,210 1150,230" fill="#a41034"/>
+
+  <rect x="1230" y="110" width="300" height="200" rx="16" fill="#e5f4ec" stroke="#1f7a4d" stroke-width="3"/>
+  <text x="1380" y="190" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700" fill="#1c1c1c">Generated</text>
+  <text x="1380" y="234" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700" fill="#1c1c1c">tokens</text>
+
+  <rect x="70" y="390" width="700" height="180" rx="16" fill="#ffffff" stroke="#d0d5dd" stroke-width="2"/>
+  <text x="100" y="445" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="#a41034">Correctness</text>
+  <text x="100" y="495" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#1c1c1c">Match Hugging Face greedy tokens</text>
+  <text x="100" y="535" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#1c1c1c">and logit error limits. One GPU is done.</text>
+
+  <rect x="830" y="390" width="700" height="180" rx="16" fill="#ffffff" stroke="#d0d5dd" stroke-width="2"/>
+  <text x="860" y="445" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="#1f4b73">Performance</text>
+  <text x="860" y="495" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#1c1c1c">Prefill, decode, and scaling on VALAR.</text>
+  <text x="860" y="535" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#1c1c1c">No accepted multi-GPU timing yet.</text>
+
+  <rect x="70" y="620" width="1460" height="220" rx="16" fill="#f7f8fa" stroke="#d0d5dd" stroke-width="2"/>
+  <text x="100" y="675" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#1c1c1c">Model specification</text>
+  <text x="100" y="730" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#1c1c1c">124,439,808 parameters · 12 layers · 12 heads · hidden 768</text>
+  <text x="100" y="778" font-family="Arial, Helvetica, sans-serif" font-size="26" fill="#1c1c1c">Head 64 · FFN 3072 · vocab 50257 · context 1024 · FP32</text>
+</svg>

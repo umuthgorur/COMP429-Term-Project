@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="40" y="46" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#1c1c1c">One transformer layer at 2 GPUs</text>
+  <rect x="1120" y="16" width="440" height="40" rx="8" fill="#fbf3e0" stroke="#8a5a00" stroke-width="2"/>
+  <text x="1340" y="43" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#8a5a00">Implemented · VALAR run pending</text>
+
+  <rect x="480" y="70" width="640" height="64" rx="12" fill="#f7f8fa" stroke="#d0d5dd" stroke-width="2"/>
+  <text x="800" y="110" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">Replicated hidden state  [batch, seq, 768]</text>
+
+  <rect x="40" y="170" width="700" height="250" rx="14" fill="#e7eef5" stroke="#1f4b73" stroke-width="2"/>
+  <text x="70" y="214" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#1f4b73">Rank 0 · heads 0–5</text>
+  <text x="70" y="260" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Column-parallel QKV · local width 384</text>
+  <text x="70" y="298" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Local attention and local KV cache</text>
+  <text x="70" y="336" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Row-parallel projection · partial output</text>
+  <text x="70" y="380" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#5c6570">Same pattern for the FFN, width 1536</text>
+
+  <rect x="860" y="170" width="700" height="250" rx="14" fill="#f8e8ec" stroke="#a41034" stroke-width="2"/>
+  <text x="890" y="214" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#a41034">Rank 1 · heads 6–11</text>
+  <text x="890" y="260" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Column-parallel QKV · local width 384</text>
+  <text x="890" y="298" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Local attention and local KV cache</text>
+  <text x="890" y="336" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">Row-parallel projection · partial output</text>
+  <text x="890" y="380" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#5c6570">Same pattern for the FFN, width 1536</text>
+
+  <rect x="200" y="460" width="1200" height="86" rx="12" fill="#a41034"/>
+  <text x="800" y="498" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">NCCL AllReduce 1 · after attention projection</text>
+  <text x="800" y="528" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#ffffff">Sum partials, then add the full bias once</text>
+
+  <rect x="200" y="570" width="1200" height="86" rx="12" fill="#1f4b73"/>
+  <text x="800" y="608" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#ffffff">NCCL AllReduce 2 · after FFN contraction</text>
+  <text x="800" y="638" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="20" fill="#ffffff">Sum partials, then add the full bias once</text>
+
+  <rect x="40" y="690" width="1520" height="160" rx="14" fill="#f7f8fa" stroke="#d0d5dd" stroke-width="2"/>
+  <text x="70" y="740" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">Replicated residual continues to the next layer. LM head runs on rank 0 only.</text>
+  <text x="70" y="782" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">12 layers × 2 = 24 AllReduces per forward. At 1 GPU this path is not used.</text>
+  <text x="70" y="824" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#5c6570">At 4 GPUs each rank keeps 3 heads, hidden slice 192, and FFN width 768.</text>
+</svg>

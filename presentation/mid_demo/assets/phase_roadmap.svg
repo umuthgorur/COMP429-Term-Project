@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="40" y="56" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700" fill="#1c1c1c">Phase progress</text>
+
+  <g font-family="Arial, Helvetica, sans-serif">
+    <rect x="40" y="90" width="28" height="28" rx="4" fill="#1f7a4d"/>
+    <text x="80" y="112" font-size="22" fill="#1c1c1c">Validated on VALAR</text>
+    <rect x="400" y="90" width="28" height="28" rx="4" fill="#8a5a00"/>
+    <text x="440" y="112" font-size="22" fill="#1c1c1c">Implemented, validation pending</text>
+    <rect x="920" y="90" width="28" height="28" rx="4" fill="#5c6570"/>
+    <text x="960" y="112" font-size="22" fill="#1c1c1c">Planned</text>
+  </g>
+
+  <g font-family="Arial, Helvetica, sans-serif" fill="#ffffff" font-size="22" font-weight="700">
+    <rect x="40" y="180" width="230" height="150" rx="12" fill="#1f7a4d"/>
+    <text x="155" y="240" text-anchor="middle">P0</text>
+    <text x="155" y="276" text-anchor="middle" font-size="18" font-weight="400">Architecture</text>
+
+    <rect x="290" y="180" width="230" height="150" rx="12" fill="#1f7a4d"/>
+    <text x="405" y="240" text-anchor="middle">P1</text>
+    <text x="405" y="276" text-anchor="middle" font-size="18" font-weight="400">Weights</text>
+
+    <rect x="540" y="180" width="230" height="150" rx="12" fill="#1f7a4d"/>
+    <text x="655" y="240" text-anchor="middle">P2</text>
+    <text x="655" y="276" text-anchor="middle" font-size="18" font-weight="400">CUDA kernels</text>
+
+    <rect x="790" y="180" width="230" height="150" rx="12" fill="#1f7a4d"/>
+    <text x="905" y="240" text-anchor="middle">P3</text>
+    <text x="905" y="276" text-anchor="middle" font-size="18" font-weight="400">Forward</text>
+
+    <rect x="1040" y="180" width="230" height="150" rx="12" fill="#1f7a4d"/>
+    <text x="1155" y="240" text-anchor="middle">P4</text>
+    <text x="1155" y="276" text-anchor="middle" font-size="18" font-weight="400">KV cache</text>
+
+    <rect x="1290" y="180" width="270" height="150" rx="12" fill="#1f7a4d"/>
+    <text x="1425" y="240" text-anchor="middle">P5</text>
+    <text x="1425" y="276" text-anchor="middle" font-size="18" font-weight="400">HF check</text>
+  </g>
+
+  <g font-family="Arial, Helvetica, sans-serif" fill="#ffffff" font-size="22" font-weight="700">
+    <rect x="40" y="380" width="360" height="170" rx="12" fill="#8a5a00"/>
+    <text x="220" y="445" text-anchor="middle">P6</text>
+    <text x="220" y="485" text-anchor="middle" font-size="20" font-weight="400">Tensor parallelism</text>
+    <text x="220" y="515" text-anchor="middle" font-size="20" font-weight="400">and NCCL</text>
+
+    <rect x="430" y="380" width="360" height="170" rx="12" fill="#8a5a00"/>
+    <text x="610" y="445" text-anchor="middle">P7</text>
+    <text x="610" y="485" text-anchor="middle" font-size="20" font-weight="400">Benchmarks</text>
+    <text x="610" y="515" text-anchor="middle" font-size="20" font-weight="400">and Nsight</text>
+
+    <rect x="820" y="380" width="360" height="170" rx="12" fill="#8a5a00"/>
+    <text x="1000" y="445" text-anchor="middle">P7.5</text>
+    <text x="1000" y="485" text-anchor="middle" font-size="20" font-weight="400">Review and</text>
+    <text x="1000" y="515" text-anchor="middle" font-size="20" font-weight="400">cleanup</text>
+
+    <rect x="1210" y="380" width="350" height="170" rx="12" fill="#5c6570"/>
+    <text x="1385" y="445" text-anchor="middle">P8</text>
+    <text x="1385" y="485" text-anchor="middle" font-size="20" font-weight="400">Report and</text>
+    <text x="1385" y="515" text-anchor="middle" font-size="20" font-weight="400">final talk</text>
+  </g>
+
+  <text x="40" y="640" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">Next: VALAR checks for the current revision, then 1, 2, and 4 GPU correctness.</text>
+  <text x="40" y="690" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">After that: speedup, parallel efficiency, and Nsight profiles of compute versus NCCL.</text>
+  <text x="40" y="760" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#5c6570">The earlier TP=2 CPU failure is fixed in the source.</text>
+  <text x="40" y="800" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#5c6570">That fix has not been confirmed again on VALAR.</text>
+</svg>

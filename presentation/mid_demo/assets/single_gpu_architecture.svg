@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <rect width="1600" height="900" fill="#ffffff"/>
+  <text x="40" y="48" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1f7a4d">Phases 0–5 · validated on one Tesla T4</text>
+
+  <g font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">
+    <rect x="40" y="80" width="250" height="88" rx="12" fill="#f8e8ec" stroke="#a41034" stroke-width="2"/>
+    <text x="165" y="118" text-anchor="middle">P1 Checkpoint</text>
+    <text x="165" y="148" text-anchor="middle" font-size="18" fill="#5c6570">Hugging Face GPT-2</text>
+
+    <rect x="340" y="80" width="250" height="88" rx="12" fill="#f7f8fa" stroke="#d0d5dd" stroke-width="2"/>
+    <text x="465" y="118" text-anchor="middle">Export</text>
+    <text x="465" y="148" text-anchor="middle" font-size="18" fill="#5c6570">manifest + weights.bin</text>
+
+    <rect x="640" y="80" width="280" height="88" rx="12" fill="#f7f8fa" stroke="#d0d5dd" stroke-width="2"/>
+    <text x="780" y="118" text-anchor="middle">WeightLoader</text>
+    <text x="780" y="148" text-anchor="middle" font-size="18" fill="#5c6570">shapes and checksums</text>
+
+    <rect x="970" y="80" width="340" height="88" rx="12" fill="#e7eef5" stroke="#1f4b73" stroke-width="2"/>
+    <text x="1140" y="118" text-anchor="middle">Device-resident FP32</text>
+    <text x="1140" y="148" text-anchor="middle" font-size="18" fill="#5c6570">one copy of each tensor</text>
+  </g>
+  <g stroke="#a41034" stroke-width="3" fill="#a41034">
+    <line x1="290" y1="124" x2="330" y2="124"/>
+    <polygon points="330,116 346,124 330,132"/>
+    <line x1="590" y1="124" x2="630" y2="124"/>
+    <polygon points="630,116 646,124 630,132"/>
+    <line x1="920" y1="124" x2="960" y2="124"/>
+    <polygon points="960,116 976,124 960,132"/>
+  </g>
+
+  <rect x="40" y="210" width="1520" height="300" rx="16" fill="#f7f8fa" stroke="#1f4b73" stroke-width="2"/>
+  <text x="64" y="258" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="700" fill="#1f4b73">P2–P3  One forward</text>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#1c1c1c">
+    <rect x="64" y="290" width="200" height="160" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
+    <text x="164" y="360" text-anchor="middle">Token and</text>
+    <text x="164" y="392" text-anchor="middle">position</text>
+    <text x="164" y="424" text-anchor="middle">embeddings</text>
+
+    <rect x="300" y="290" width="720" height="160" rx="12" fill="#ffffff" stroke="#a41034" stroke-width="2"/>
+    <text x="660" y="330" text-anchor="middle" font-weight="700">12 pre-norm blocks</text>
+    <text x="660" y="372" text-anchor="middle">Attention: QKV, causal softmax, projection</text>
+    <text x="660" y="408" text-anchor="middle">FFN: expand, GELU, contract · residuals</text>
+    <text x="660" y="444" text-anchor="middle" fill="#5c6570" font-size="20">Kernels for elementwise ops · cuBLAS for GEMMs</text>
+
+    <rect x="1056" y="290" width="460" height="160" rx="12" fill="#ffffff" stroke="#d0d5dd"/>
+    <text x="1286" y="350" text-anchor="middle">Final LayerNorm</text>
+    <text x="1286" y="388" text-anchor="middle">Tied LM head</text>
+    <text x="1286" y="426" text-anchor="middle" fill="#5c6570">logits, then sample</text>
+  </g>
+
+  <rect x="40" y="540" width="740" height="220" rx="16" fill="#e7eef5" stroke="#1f4b73" stroke-width="2"/>
+  <text x="64" y="590" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#1f4b73">P4 Prefill</text>
+  <text x="64" y="640" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">Whole prompt in one forward.</text>
+  <text x="64" y="680" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">Write K and V at every position.</text>
+  <text x="64" y="720" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#5c6570">Cache: layers × batch × heads × time × 64</text>
+
+  <rect x="820" y="540" width="740" height="220" rx="16" fill="#f8e8ec" stroke="#a41034" stroke-width="2"/>
+  <text x="844" y="590" font-family="Arial, Helvetica, sans-serif" font-size="26" font-weight="700" fill="#a41034">P4 Decode</text>
+  <text x="844" y="640" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">One new token per step.</text>
+  <text x="844" y="680" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#1c1c1c">History stays in the cache.</text>
+  <text x="844" y="720" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#5c6570">P5 compares ids and logits with Hugging Face</text>
+
+  <text x="40" y="820" font-family="Arial, Helvetica, sans-serif" font-size="22" fill="#5c6570">Length is committed only after the step succeeds. This path does not call NCCL.</text>
+</svg>
